@@ -3,8 +3,9 @@
 // 辞書の版を上げるときは MOZC_COMMIT を新しいコミットにして作り直す。毎日の Cron では作らない。
 //
 // 決まり（docs/CHANGES.md 2026-12-16）
-// - 読みの最初の1文字（ひらがな）ごとに1ファイル。名前は文字のコード（3042.json＝「あ」）。ひらがなの全部の文字の分を、空でも置く
-// - 1ファイル：{"version":1,"entries":[["さぎょう",["作業"]],…]}。読みの順。候補はよく使う順（Mozc のコストの低い順）に最大8個
+// - 読みの最初の1文字（ひらがな）ごとに1ファイル。名前は文字のコード（3042.txt＝「あ」）。ひらがなの全部の文字の分を、空でも置く
+// - 1ファイル：1行目が見出し「#ulexite-dict 1」、2行目から1行1読み「読み<TAB>候補<TAB>候補…」、最後も改行。読みの順。候補はよく使う順（Mozc のコストの低い順）に最大8個
+//   （2026-12-17 に JSON から変えた。テレビは読み解かずに文字列のまま IndexOf("\n" + 読み + "\t") で探す。予測は IndexOf("\n" + 頭) から頭が合う行を読む）
 // - 全体で10万語前後、1ファイル 200KB 以内
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -64,9 +65,11 @@ export function pick(best, maxWords = MAX_WORDS) {
   return files;
 }
 
-/** 1ファイルの JSON。200KB を超えたら、コストのいちばん高い候補から落とす。 */
-export function fileJson(entries, maxBytes = MAX_FILE_BYTES) {
-  const text = () => JSON.stringify({ version: 1, entries: entries.map(([r, list]) => [r, list.map((w) => w.s)]) });
+export const HEADER = "#ulexite-dict 1";
+
+/** 1ファイルのテキスト。200KB を超えたら、コストのいちばん高い候補から落とす。 */
+export function fileText(entries, maxBytes = MAX_FILE_BYTES) {
+  const text = () => [HEADER, ...entries.map(([r, list]) => [r, ...list.map((w) => w.s)].join("\t"))].join("\n") + "\n";
   let json = text();
   while (Buffer.byteLength(json) > maxBytes) {
     // ponytail: 1語ずつ落として作り直す（遅いが一度きりの道具）。大きく超えるなら先にまとめて落とす
@@ -126,8 +129,8 @@ async function main() {
   await mkdir(out, { recursive: true });
   let words = 0, readings = 0, biggest = 0;
   for (const [ch, entries] of files) {
-    const json = fileJson(entries);
-    await writeFile(join(out, `${code(ch)}.json`), json);
+    const json = fileText(entries);
+    await writeFile(join(out, `${code(ch)}.txt`), json);
     biggest = Math.max(biggest, Buffer.byteLength(json));
     readings += entries.length;
     for (const [, list] of entries) words += list.length;
@@ -136,7 +139,9 @@ async function main() {
     version: 1,
     dictVersion: DICT_VERSION,
     words, readings,
-    files: FIRST_CHARS.map(code), // ファイルのコード（<コード>.json）。あとから増やさない
+    format: "tsv", // 1行目は見出し、2行目から「読み<TAB>候補…」
+    ext: "txt",
+    files: FIRST_CHARS.map(code), // ファイルのコード（<コード>.txt）。あとから増やさない
     maxCandidates: MAX_CANDIDATES,
     source: { name: "Mozc dictionary_oss", url: "https://github.com/google/mozc", commit: MOZC_COMMIT },
     license: "LICENSE",

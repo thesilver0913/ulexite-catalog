@@ -1,6 +1,6 @@
 // node tools/build-dict.test.mjs で確認する（Mozc には繋がない）
 import assert from "node:assert/strict";
-import { collect, pick, fileJson, FIRST_CHARS } from "./build-dict.mjs";
+import { collect, pick, fileText, FIRST_CHARS, HEADER } from "./build-dict.mjs";
 
 const best = collect([
   "さぎょう\t1\t1\t3000\t作業",
@@ -29,10 +29,16 @@ assert.equal(pick(best, 1).get("さ").length, 1, "コストの低い順に上限
 const many = collect(Array.from({ length: 10 }, (_, i) => `かんじ\t1\t1\t${1000 + i}\t漢${i}`));
 assert.deepEqual(pick(many).get("か")[0][1].map((w) => w.s), ["漢0", "漢1", "漢2", "漢3", "漢4", "漢5", "漢6", "漢7"]);
 
+// テキスト：見出し＋1行1読み。読みで IndexOf して引ける
+const text = fileText(pick(best).get("さ"));
+assert.equal(text, `${HEADER}\nさぎょう\t作業\nさぎょうよう\t作業用\nさくら\t桜\n`);
+const at = text.indexOf("\nさくら\t");
+assert.equal(text.slice(at + 1, text.indexOf("\n", at + 1)).split("\t")[1], "桜");
+assert.equal(text.indexOf("\nさぎょ\t"), -1, "頭だけでは完全一致にならない");
+assert.equal(fileText([]), `${HEADER}\n`, "空でも見出しだけ置く");
+
 // 大きすぎたらコストの高い候補から落とす
-const entries = pick(many).get("か");
-const json = fileJson(entries, 60);
-assert.ok(Buffer.byteLength(json) <= 60);
-assert.deepEqual(JSON.parse(json).entries[0][1][0], "漢0");
-assert.equal(JSON.parse(json).version, 1);
+const small = fileText(pick(many).get("か"), 40);
+assert.ok(Buffer.byteLength(small) <= 40);
+assert.equal(small.split("\n")[1].split("\t")[1], "漢0");
 console.log("ok");

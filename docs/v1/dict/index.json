@@ -3,6 +3,8 @@
   "dictVersion": "2026.12.16",
   "words": 100000,
   "readings": 79952,
+  "format": "tsv",
+  "ext": "txt",
   "files": [
     "3041",
     "3042",

@@ -111,6 +111,7 @@ async function publishNow(env, files, message) {
   const current = await listFiles(env, branch, "");              // 今配っているもの（ほかの仕事のデータを残す）
   const pages = await listFiles(env, env.GITHUB_BRANCH, "docs/"); // main の docs/ の静的なページ
   const entries = new Map(current);
+  for (const path of entries.keys()) if (path.startsWith("v1/dict/")) entries.delete(path); // 辞書は main にあるものだけ（形を変えたときの古いファイルを残さない）
   for (const [path, file] of pages) if (fromMain(path)) entries.set(path, file);
   for (const [path, text] of Object.entries(files)) entries.set(path, { mode: "100644", content: text }); // 中身を直接渡すと GitHub が blob を作る（ファイルの数だけ API を呼ばない）
   const tree = await gh(env, "POST", "/git/trees", {
