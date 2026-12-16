@@ -1,6 +1,10 @@
 // node src/github.test.mjs で確認する（GitHub には繋がない。fetch を差し替える）
 import assert from "node:assert/strict";
-import { publish, beginBatch, flushBatch } from "./github.js";
+import { publish, beginBatch, flushBatch, fromMain } from "./github.js";
+
+assert.ok(fromMain("privacy.html"));
+assert.ok(fromMain("v1/dict/3042.json"), "辞書は main から写す");
+assert.ok(!fromMain("v1/feed/common.json"), "仕事のデータは写さない");
 
 const realFetch = globalThis.fetch;
 const calls = [];

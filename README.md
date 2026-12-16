@@ -11,6 +11,7 @@ VRChat ワールド向けのテレビ「Ulexite TV」の共通サーバー。Clo
 | `map` 天気の地図の面（雨雲・警報・津波の透明画像。GitHub Actions が作る） | `/v1/feed/img/` | 稼働 |
 | `timezones` 時差と夏時間の表・主要都市（IANA のタイムゾーンデータから計算） | `/v1/timezones.json` | 稼働 |
 | `metar` 航空気象（METAR・TAF の読み解き。NOAA Aviation Weather Center） | `/v1/feed/metar.json` | 稼働 |
+| かな漢字変換の辞書（Mozc の辞書から。手元で作って main に置く） | `/v1/dict/` | 稼働 |
 | アプリ・ワールドのカタログ | `/v1/apps/` など | 予定 |
 
 **ブランチ**：`main` はコードと静的なページ（`docs/`、プライバシーポリシーなど）。Pages が配るのは `pages` ブランチで、Worker が書き出すたびに `docs/` の静的なページ＋各仕事のデータを「親のないコミット1つ」に上書きする（1日2回書いても履歴が積み上がらない）。Pages の設定は `pages` ブランチの `/`。
@@ -173,6 +174,19 @@ METAR アプリが10分おきに読む。**日本の空港 38 件**の METAR（�
   - 書き出しを15分おきにしているのは、Pages の「1時間に10回」の目安を、地図（30分おき）・天気・共通の feed と分け合うため（多くしたいときは `src/index.js` の `m % 15 === 4` を変える）
 - 配信の利用条件の確認は**制作者の責任**（アプリの `NOTICE.txt` に書いてある）。radiko など外部アプリからの再生を禁じているサービスは対象外
 
+## かな漢字変換の辞書（dict）
+
+テレビの日本語の入力（変換候補と予測）が読む辞書。**Worker の仕事ではない**：手元で `tools/build-dict.mjs` を回して `docs/v1/dict/` に作り、main にコミットする。Worker が次に書き出すとき、ほかの静的なページと一緒に `pages` ブランチへ写る（`github.js` の `fromMain`）。
+
+```bash
+node tools/build-dict.mjs   # 元の辞書は tools/.dict-cache/ に取っておく（git に入れない）
+```
+
+- **元**：[Mozc](https://github.com/google/mozc) の `src/data/dictionary_oss`（コミットは `MOZC_COMMIT` に固定）。ライセンスは Mozc（BSD-3-Clause）、辞書の中身は IPAdic（NAIST。ICOT の無保証の節を付けて配る）と沖縄辞書（パブリックドメイン）。全文を `/v1/dict/LICENSE` に置く
+- **選び方**：読みがひらがな（`ー` で始まらない）、表記が文字・数字と `々〆ーヶ` だけの語。ひらがな・カタカナのままの表記はテレビ側で出せるので入れない。同じ読みと表記はコストのいちばん低いものを残し、**コストの低い順に10万語**まで、1つの読みに最大8個。1ファイルが 200KB を超えたら、コストの高い候補から落とす
+- **ファイル**：読みの最初の1文字ごとに1つ。ひらがな `ぁ`（U+3041）〜`ゖ`（U+3096）の86文字の分を、空でも全部置く。名前は文字のコードの16進（小文字。`3042.json`＝「あ」、`304b.json`＝「か」）。**この一覧はあとから増やさない**（ワールドが URL を焼き込むため）
+- **版を上げるとき**：`MOZC_COMMIT` と `DICT_VERSION` を変えて作り直し、コミットする。毎日は作り直さない
+
 ## JSON の形式（version 1）
 
 ```jsonc
@@ -230,6 +244,12 @@ METAR アプリが10分おきに読む。**日本の空港 38 件**の METAR（�
       "clouds": [ { "cover": "FEW", "base": 3000, "code": "FEW030", "textJa": "少し 3,000ft", "textEn": "Few 3,000 ft" } ],
       "wx": null, "tempC": 18, "dewpC": 9, "qnh": 1021, "qnhInHg": 30.15, "fltCat": "VFR", "obsTime": "2015Z" },
     "taf": { "raw": "TAF RJTT 201105Z 2012/2118 30006KT 9999 FEW010 BKN020", "marked": "TAF RJTT [201105Z] [2012/2118] [30006KT] …", "at": "2026-10-20T11:05:00.000Z" } } ] }
+// dict/index.json
+{ "version": 1, "dictVersion": "2026.12.16", "words": 100000, "readings": 79952,
+  "files": [ "3041", "3042", …, "3096" ], "maxCandidates": 8,
+  "source": { "name": "Mozc dictionary_oss", "url": "https://github.com/google/mozc", "commit": "63b631a…" }, "license": "LICENSE" }
+// dict/3055.json（「さ」で始まる読み。読みの順、候補はよく使う順）
+{ "version": 1, "entries": [ [ "さぎょう", [ "作業" ] ], [ "さぎょうよう", [ "作業用" ] ] ] }
 ```
 
 後方互換を守る：項目は増やしても消さない。読む側は知らない項目を無視する。形式を変えるときは `version` を上げて別のパス（`/v2/`）に出す。

@@ -102,13 +102,16 @@ async function resetHashes(env) {
   }
 }
 
+/** main の docs/ から Pages に写すか。v1/ は仕事が書き出すデータなので写さない。辞書（v1/dict/）だけは main に置いた静的なファイル。 */
+export const fromMain = (path) => !path.startsWith("v1/") || path.startsWith("v1/dict/");
+
 /** 実際に1コミット書く。 */
 async function publishNow(env, files, message) {
   const branch = env.PAGES_BRANCH;
   const current = await listFiles(env, branch, "");              // 今配っているもの（ほかの仕事のデータを残す）
   const pages = await listFiles(env, env.GITHUB_BRANCH, "docs/"); // main の docs/ の静的なページ
   const entries = new Map(current);
-  for (const [path, file] of pages) if (!path.startsWith("v1/")) entries.set(path, file);
+  for (const [path, file] of pages) if (fromMain(path)) entries.set(path, file);
   for (const [path, text] of Object.entries(files)) entries.set(path, { mode: "100644", content: text }); // 中身を直接渡すと GitHub が blob を作る（ファイルの数だけ API を呼ばない）
   const tree = await gh(env, "POST", "/git/trees", {
     tree: [...entries].map(([path, f]) => ({ path, mode: f.mode, type: "blob", ...(f.content !== undefined ? { content: f.content } : { sha: f.sha }) })),
