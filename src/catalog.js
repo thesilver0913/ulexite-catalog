@@ -13,7 +13,7 @@ export const clean = (s, max) => String(s ?? "")
 
 /**
  * ワールドが読む catalog.json。
- * genres: [{ key, rows: [{ id, title, channel, live }] }]
+ * genres: [{ key, rows: [{ id, title, channel, live, dur }] }]。dur は長さ（秒）、ライブと不明は 0
  */
 export function buildCatalog(genres, updated) {
   return {
@@ -23,19 +23,41 @@ export function buildCatalog(genres, updated) {
       key: g.key,
       videos: g.rows
         .filter((r) => isVideoId(r.id))
-        .map((r) => ({ id: r.id, title: clean(r.title, 200), channel: clean(r.channel, 100), live: !!r.live })),
+        .map((r) => ({ id: r.id, title: clean(r.title, 200), channel: clean(r.channel, 100), live: !!r.live, dur: r.dur | 0 })),
     })),
   };
 }
 
-/** エディタ拡張がアップロード時に読む pool.json（IDだけ。タイトルなどの API のデータは入れない）。 */
-export function buildPool(catalog, max) {
+/**
+ * エディタ拡張がアップロード時に読む pool.json（IDだけ。タイトルなどの API のデータは入れない）。
+ * catalog の動画を先に、そのあと検索用の候補（extra）を並べる（エディタが上限で切っても、おすすめは残る）。
+ */
+export function buildPool(catalog, max, extra = []) {
   const ids = [];
   const seen = new Set();
-  for (const g of catalog.genres)
-    for (const v of g.videos)
-      if (!seen.has(v.id)) { seen.add(v.id); ids.push(v.id); }
+  const add = (id) => { if (isVideoId(id) && !seen.has(id)) { seen.add(id); ids.push(id); } };
+  for (const g of catalog.genres) for (const v of g.videos) add(v.id);
+  for (const id of extra) add(id);
   return { version: FORMAT_VERSION, updated: catalog.updated, ids: ids.slice(0, max) };
+}
+
+export const SEARCH_HEADER = "#ulexite-videos 1";
+
+/**
+ * 検索用の search.txt。1行目は「#ulexite-videos 1 <updated（UNIX 秒）>」、2行目から1行1本
+ * 「ID<TAB>タイトル<TAB>チャンネル<TAB>長さ（秒）<TAB>ライブなら1」。最後も改行。clean がタブと改行を空白にする。
+ */
+export function buildSearch(rows, updated) {
+  const lines = rows.filter((r) => isVideoId(r.id))
+    .map((r) => [r.id, clean(r.title, 200), clean(r.channel, 100), r.dur | 0, r.live ? 1 : 0].join("\t"));
+  return [`${SEARCH_HEADER} ${updated}`, ...lines].join("\n") + "\n";
+}
+
+/** YouTube の長さ（ISO 8601、例：PT1H2M3S・P1DT2H）を秒に。読めなければ 0。 */
+export function parseDuration(s) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(String(s ?? ""));
+  if (!m) return 0;
+  return ((+(m[1] ?? 0) * 24 + +(m[2] ?? 0)) * 60 + +(m[3] ?? 0)) * 60 + +(m[4] ?? 0);
 }
 
 /** UTF-8 の文字列を base64 に（GitHub の API に渡す）。大きな文字列でも落ちないように少しずつ変換する。 */

@@ -1,6 +1,6 @@
 // node src/catalog.test.mjs で確認する
 import assert from "node:assert/strict";
-import { buildCatalog, buildPool, isVideoId, toBase64 } from "./catalog.js";
+import { buildCatalog, buildPool, buildSearch, parseDuration, isVideoId, toBase64 } from "./catalog.js";
 
 assert.ok(isVideoId("dQw4w9WgXcQ"));
 assert.ok(!isVideoId("short"));
@@ -29,4 +29,19 @@ assert.equal(buildPool(catalog, 1).ids.length, 1);
 
 const text = "日本語".repeat(20000);
 assert.equal(Buffer.from(toBase64(text), "base64").toString("utf8"), text);
+assert.deepEqual(buildPool(catalog, 10, ["ccccccccccc", "aaaaaaaaaaa", "bad"]).ids, ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"], "おすすめが先、検索の候補はあと");
+assert.equal(catalog.genres[0].videos[0].dur, 0);
+
+assert.equal(parseDuration("PT1H2M3S"), 3723);
+assert.equal(parseDuration("PT45S"), 45);
+assert.equal(parseDuration("P1DT1M"), 86460);
+assert.equal(parseDuration("P0D"), 0);
+assert.equal(parseDuration(undefined), 0);
+
+const search = buildSearch([
+  { id: "aaaaaaaaaaa", title: "雨の音\t3時間", channel: "ch", dur: 10800, live: 0 },
+  { id: "bad", title: "x", channel: "x", dur: 1, live: 0 },
+  { id: "bbbbbbbbbbb", title: "配信", channel: "c", dur: 0, live: 1 },
+], 123);
+assert.equal(search, "#ulexite-videos 1 123\naaaaaaaaaaa\t雨の音 3時間\tch\t10800\t0\nbbbbbbbbbbb\t配信\tc\t0\t1\n", "タブは空白に・不正なIDは外す");
 console.log("ok");

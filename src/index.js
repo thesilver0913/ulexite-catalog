@@ -6,7 +6,7 @@
 // 同じ分の仕事の書き出しは1コミットにまとめる（beginBatch / flushBatch。Pages のビルドが重ならないように）。
 
 import { beginBatch, flushBatch } from "./github.js";
-import { runVideos } from "./videos.js";
+import { runVideos, runVideosRefresh } from "./videos.js";
 import { runCommon } from "./common.js";
 import { runWeather, runWeatherBatch, publishWeather, BATCHES } from "./weather.js";
 import { runMap } from "./map.js";
@@ -28,12 +28,13 @@ export function jobsAt(date) {
   if (m % 10 === 7) jobs.push((env) => runMetar(env));                              // 航空気象（10分おき。変わったときだけ書き出す）
   if (m % 5 === 4) jobs.push((env) => runRadioPoll(env));                            // ラジオの曲名を読む（5分おき。天気の15〜18分は避ける）
   if (m % 15 === 4) jobs.push((env) => runRadioPublish(env));                        // ラジオの feed を書き出す（15分おき。変わったときだけ）
+  if (m === 11) jobs.push((env) => runVideosRefresh(env));                          // 動画の候補を古い順に1250本取り直す（毎時。書き出しはしない）
   if (h === 4 && m === 30) jobs.push((env) => cleanupReports(env));                 // 不具合の報告の古い行（1年より前）を消す
   return jobs;
 }
 
 const JOBS = {
-  videos: runVideos, common: runCommon, weather: runWeather, map: runMap, metar: runMetar,
+  videos: runVideos, videosrefresh: runVideosRefresh, common: runCommon, weather: runWeather, map: runMap, metar: runMetar,
   radio: runRadioPoll, radiopublish: runRadioPublish,
 };
 
