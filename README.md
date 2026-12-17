@@ -27,6 +27,7 @@ VRChat ワールド向けのテレビ「Ulexite TV」の共通サーバー。Clo
 | 毎時5・25・45分 | `common`＋`map`（天気の地図。中身が変わったときだけ書き出す） |
 | 毎時7・17・27・37・47・57分 | `common`＋`metar`（航空気象。10分おき。変わったときだけ書き出す） |
 | 毎時4・9・14・19・24分… | `common`＋ラジオの曲名を読む（5分おき。天気の15〜18分は避ける） |
+| 毎時11分 | `common`＋動画の候補を古い順に1250本取り直す（書き出しはしない） |
 | 毎時4・19・34・49分 | `common`＋ラジオの feed を書き出す（15分おき。変わったときだけ） |
 | 毎時0・30分（GitHub Actions） | `map` の画像（雨雲のコマ送り・警報の塗り分け）を作って `pages` ブランチに置く |
 | 毎日 4時10分（日本時間 13時10分。GitHub Actions） | `timezones`（時差の表）を作って `pages` ブランチに置く |
@@ -43,13 +44,15 @@ YouTube Data API ← Cloudflare Worker（Cron、1日2回）→ D1
                          │ GitHub の API でコミット
                          ▼
 GitHub Pages
-  ├ /v1/videos/pool.json    … 動画IDの一覧。Unity のエディタ拡張がアップロード時に読み、URL をワールドに焼き込む
-  └ /v1/videos/catalog.json … ジャンルごとの並びとタイトル。ワールドが String Loading で読む
+  ├ /v1/videos/pool.json    … 動画IDの一覧。Unity のエディタ拡張がアップロード時に読み、URL をワールドに焼き込む（おすすめが先、検索の候補が後ろ）
+  ├ /v1/videos/catalog.json … ジャンルごとの並びとタイトル・長さ。ワールドが String Loading で読む
+  └ /v1/videos/search.txt   … 検索用。候補の全部のタイトル・チャンネル・長さ（1行1本のテキスト）
 ```
 
-- タイトルなどの API のデータは毎回取り直す（30日より古くしない）。消えた・非公開の動画は外す
+- タイトルなどの API のデータは30日より古くしない。書き出しのときは配る分（ジャンルごとの上位120本）を取り直し、ほかの候補は**毎時11分に古い順に1250本**（API 25回）ずつ取り直す（約7時間で一回り）。25日取り直せなかった動画は消す。消えた・非公開の動画は外す
+- 1回の実行で全部を取り直さないのは、無料プランの「外への読み込みは1回50件まで」を超えて書き出しまで届かなくなるため（2026-10-22〜12-17 に実際に止まっていた）
 - 一覧から外れた動画も60日までは候補に残す（古いワールドでも行が空になりにくいように）
-- クォータの目安：人気（chart）4ジャンル＋検索4ジャンル×1日2回 ≒ 1日820ユニット（無料枠は1日10,000）
+- クォータの目安：人気（chart）4ジャンル＋検索4ジャンル×1日2回 ≒ 1日820ユニット、毎時の取り直しが1日600ユニット（無料枠は1日10,000）
 
 ## 共通の feed（common）
 
@@ -193,8 +196,11 @@ node tools/build-dict.mjs   # 元の辞書は tools/.dict-cache/ に取ってお
 ```jsonc
 // videos/catalog.json
 { "version": 1, "updated": 1760500000, "genres": [
-  { "key": "popular_jp", "videos": [ { "id": "11文字のID", "title": "…", "channel": "…", "live": false } ] }
-] }
+  { "key": "popular_jp", "videos": [ { "id": "11文字のID", "title": "…", "channel": "…", "live": false, "dur": 245 } ] }
+] }   // dur は長さ（秒）。ライブと不明は 0
+// videos/search.txt（JSON ではなくテキスト。<TAB> はタブ。1行目は見出しと updated）
+// #ulexite-videos 1 1760500000
+// 11文字のID<TAB>タイトル<TAB>チャンネル<TAB>長さ（秒）<TAB>ライブなら1
 // videos/pool.json
 { "version": 1, "updated": 1760500000, "ids": [ "11文字のID" ] }
 // feed/common.json
