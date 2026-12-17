@@ -19,6 +19,7 @@ const GENRES = [
 const API = "https://www.googleapis.com/youtube/v3";
 const KEEP_DAYS = 60;       // 一覧から外れた動画も、この日数までは候補に残す（古いワールドでも行が空になりにくいように）
 const PER_GENRE = 100;      // ジャンルごとに配る件数
+const REFRESH_PER_GENRE = 120; // 取り直す件数（配る件数＋消えた動画の穴埋め）。8ジャンルで最大 960 本＝ API 20回
 const POOL_MAX = 1000;      // 焼き込み用の一覧の上限
 
 export async function runVideos(env) {
@@ -40,9 +41,15 @@ export async function runVideos(env) {
   }
   await env.DB.prepare("DELETE FROM ranks WHERE seen < ?1").bind(now - KEEP_DAYS * 86400).run();
 
-  // 2. 候補の全動画のタイトルなどを取り直す（API のデータを30日より古くしない）。消えた・非公開の動画は外す
-  const { results: idRows } = await env.DB.prepare("SELECT DISTINCT id FROM ranks").all();
-  const ids = idRows.map((r) => r.id);
+  // 2. 配る候補（ジャンルごとの上位＋消えた分の余裕）のタイトルなどを取り直す。消えた・非公開の動画は外す
+  // 候補の全部（数千本）を取り直すと、外への読み込み（1回50件まで）を超えて書き出しまで届かない（2026-10-22〜12-17 に止まっていた）。
+  // 取り直さない動画は下の DELETE で25日後に消えるので、API のデータが30日より古くなることはない
+  const ids = [];
+  for (const genre of GENRES) {
+    const { results } = await env.DB.prepare(
+      "SELECT id FROM ranks WHERE genre = ?1 ORDER BY seen DESC, rank ASC LIMIT ?2").bind(genre.key, REFRESH_PER_GENRE).all();
+    for (const r of results) if (!ids.includes(r.id)) ids.push(r.id);
+  }
   const removed = [];
   for (let i = 0; i < ids.length; i += 50) {
     const chunk = ids.slice(i, i + 50);
