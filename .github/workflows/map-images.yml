@@ -1,11 +1,15 @@
 # 天気の地図に重ねる画像（雨雲のコマ送り・警報の塗り分け）を作って pages ブランチに置く。
-# 30分おき。画像は Pages に置くが、更新のたびにビルドが走るので、共通 feed（最大8回/時）と
+# 30分おき（毎時20・50分）。Worker の cron（src/index.js の jobsAt）が repository_dispatch で起こす。
+# Actions の schedule は混んでいると遅れたり飛ばされたりして、実際には3〜8時間おきにしか動かなかった（2026-12）。
+# schedule は Worker が起こせなかったときの予備に残す。画像は Pages に置くが、更新のたびにビルドが走るので、共通 feed（最大8回/時）と
 # 合わせて Pages の「1時間に10回」の目安を超えないように、この間隔にしてある。
 name: map-images
 
 on:
+  repository_dispatch:
+    types: [map-images]
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "35 */3 * * *"
   workflow_dispatch:
   # 表の形（src/common.js）やスクリプトを変えたときは、次の30分を待たずにすぐ作って壊れていないか確かめる
   push:
@@ -49,6 +53,12 @@ jobs:
             git checkout -B pages origin/pages
             mkdir -p v1/feed/img
             cp dist/rain-frames.png dist/warn.png dist/tsunami.png dist/rain.json v1/feed/img/
+            # 地図の feed の時刻も同じコミットで合わせる（次に Worker が書くまで、新しい画像に古い時刻が付かないように）
+            if [ -f v1/feed/weather-map.json ]; then
+              jq -cj --slurpfile rain dist/rain.json '.rainAt = $rain[0].at' v1/feed/weather-map.json > dist/weather-map.json
+              cp dist/weather-map.json v1/feed/weather-map.json
+              git add v1/feed/weather-map.json
+            fi
             git add v1/feed/img
             if git diff --cached --quiet; then echo "変わっていません"; exit 0; fi
             git commit -m "天気の地図の画像を更新"
