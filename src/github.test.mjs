@@ -1,6 +1,6 @@
 // node src/github.test.mjs で確認する（GitHub には繋がない。fetch を差し替える）
 import assert from "node:assert/strict";
-import { publish, beginBatch, flushBatch, fromMain } from "./github.js";
+import { publish, beginBatch, flushBatch, fromMain, dispatchWorkflow } from "./github.js";
 
 assert.ok(fromMain("privacy.html"));
 assert.ok(fromMain("v1/dict/3042.json"), "辞書は main から写す");
@@ -16,6 +16,7 @@ globalThis.fetch = async (url, init = {}) => {
   calls.push({ method, path: u.pathname, body });
   if (failNext > 0) { failNext--; return new Response("boom", { status: 500 }); }
   const p = u.pathname;
+  if (p.endsWith("/dispatches")) return new Response(null, { status: 204 });
   if (p.includes("/git/ref/heads/")) return Response.json({ object: { sha: "refsha" } });
   if (p.includes("/git/commits/refsha")) return Response.json({ tree: { sha: "treesha" } });
   if (p.endsWith("/git/trees/treesha")) return Response.json({ tree: [{ type: "blob", path: "v1/feed/common.json", sha: "abc", mode: "100644" }] });
@@ -43,6 +44,12 @@ const env = {
 
 const commits = () => calls.filter((c) => c.path.endsWith("/git/commits") && c.method === "POST");
 const trees = () => calls.filter((c) => c.path.endsWith("/git/trees") && c.method === "POST");
+
+// Actions を起こす：本文のない 204 を成功とし、断られたら例外にする
+assert.deepEqual(await dispatchWorkflow(env, "map-images"), { ok: true });
+assert.deepEqual(calls.at(-1), { method: "POST", path: "/repos/owner/repo/dispatches", body: { event_type: "map-images" } });
+failNext = 1;
+await assert.rejects(dispatchWorkflow(env, "map-images"), /dispatch map-images 500/);
 
 // まとめると、2つの仕事の書き出しが1コミットになる
 beginBatch(env);

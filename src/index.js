@@ -5,7 +5,7 @@
 // 不具合の報告フォームの受け口は POST /v1/contact（src/contact.js。サイトから送る）。
 // 同じ分の仕事の書き出しは1コミットにまとめる（beginBatch / flushBatch。Pages のビルドが重ならないように）。
 
-import { beginBatch, flushBatch } from "./github.js";
+import { beginBatch, flushBatch, dispatchWorkflow } from "./github.js";
 import { runVideos, runVideosRefresh } from "./videos.js";
 import { runCommon } from "./common.js";
 import { runWeather, runWeatherBatch, publishWeather, BATCHES } from "./weather.js";
@@ -25,6 +25,7 @@ export function jobsAt(date) {
   if (m >= 15 && m < 15 + BATCHES) jobs.push((env) => runWeatherBatch(env, m - 15)); // 毎時15〜18分に天気を15件ずつ読む
   if (m === 15 + BATCHES) jobs.push((env) => publishWeather(env));                 // 19分にまとめて書き出す
   if (m % 20 === 5) jobs.push((env) => runMap(env));                                // 天気の地図（20分おき。変わったときだけ書き出す）
+  if (m % 30 === 20) jobs.push((env) => runMapImages(env));                         // 地図の画像を作る Actions を起こす（30分おき。約3分で配られ、25分の map に間に合う）
   if (m % 10 === 7) jobs.push((env) => runMetar(env));                              // 航空気象（10分おき。変わったときだけ書き出す）
   if (m % 5 === 4) jobs.push((env) => runRadioPoll(env));                            // ラジオの曲名を読む（5分おき。天気の15〜18分は避ける）
   if (m % 15 === 4) jobs.push((env) => runRadioPublish(env));                        // ラジオの feed を書き出す（15分おき。変わったときだけ）
@@ -33,8 +34,10 @@ export function jobsAt(date) {
   return jobs;
 }
 
+const runMapImages = (env) => dispatchWorkflow(env, "map-images"); // .github/workflows/map-images.yml
+
 const JOBS = {
-  videos: runVideos, videosrefresh: runVideosRefresh, common: runCommon, weather: runWeather, map: runMap, metar: runMetar,
+  videos: runVideos, videosrefresh: runVideosRefresh, common: runCommon, weather: runWeather, map: runMap, mapimages: runMapImages, metar: runMetar,
   radio: runRadioPoll, radiopublish: runRadioPublish,
 };
 

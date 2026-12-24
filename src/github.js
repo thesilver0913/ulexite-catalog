@@ -31,6 +31,21 @@ async function gh(env, method, path, body) {
   return res.json();
 }
 
+/**
+ * GitHub Actions のワークフローを起こす（on: repository_dispatch の types が eventType のもの。main にあるものが動く）。
+ * Actions の schedule は大きく遅れるので、時刻どおりに動かしたいものはここから起こす。
+ * 要る権限は Contents の書き込みだけで、書き出しと同じトークンで足りる。
+ */
+export async function dispatchWorkflow(env, eventType) {
+  const res = await fetch(`${API}/repos/${env.GITHUB_REPO}/dispatches`, {
+    method: "POST",
+    headers: headers(env),
+    body: JSON.stringify({ event_type: eventType }),
+  });
+  if (!res.ok) throw new Error(`GitHub dispatch ${eventType} ${res.status} ${(await res.text()).slice(0, 200)}`);
+  return { ok: true }; // 成功は 204（本文なし）
+}
+
 /** ブランチの中のファイルの一覧（パス → blob の sha と mode）。ブランチがなければ空。 */
 async function listFiles(env, branch, prefix) {
   const ref = await gh(env, "GET", `/git/ref/heads/${branch}`);
