@@ -57,7 +57,8 @@ export const AIRPORTS = [
 
 const COVER = {
   FEW: ["少し", "Few"], SCT: ["ところどころ", "Scattered"], BKN: ["大部分", "Broken"], OVC: ["全天", "Overcast"],
-  SKC: ["雲なし", "Clear"], CLR: ["雲なし", "Clear"], NSC: ["雲なし", "No cloud"], NCD: ["雲なし", "No cloud"],
+  SKC: ["雲なし", "Clear"], CLR: ["雲なし", "Clear"], NSC: ["低い雲なし", "No significant cloud"], NCD: ["雲なし", "No cloud"],
+  CAVOK: ["5,000ft 未満に雲なし", "No cloud below 5,000 ft"], // 高い雲はあるかもしれない
 };
 const DIR16_JA = ["北", "北北東", "北東", "東北東", "東", "東南東", "南東", "南南東", "南", "南南西", "南西", "西南西", "西", "西北西", "北西", "北北西"];
 const DIR16_EN = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
@@ -130,48 +131,42 @@ const PHENOMENA = {
   SS: ["砂あらし", "Sandstorm"], DS: ["砂じんあらし", "Duststorm"], NSW: ["現象なし", "No significant weather"],
 };
 
-/** 天気の電文（"-RA" "SHRA" "TSRA" "BR"）→ 日本語・英語。 */
+const WEATHER = new RegExp(`^([-+]|VC)?(${Object.keys(DESCRIPTOR).join("|")})?(NSW|(?:${Object.keys(PHENOMENA).filter((k) => k !== "NSW").join("|")})*)$`);
+
+/** 天気の電文（"-RA" "SHRASN" "TS" "VCSH"）→ 日本語・英語。現象は 2 つ以上並ぶことも、無いこともある。 */
 export function parseWeather(token) {
-  if (!token || token === "//") return null;
-  let rest = token;
-  let ja = "";
-  let en = "";
-  let strength = "", strengthEn = "";
-  for (const [k, v] of Object.entries(INTENSITY))
-    if (rest.startsWith(k)) { strength = v[0]; strengthEn = v[1]; rest = rest.slice(k.length); break; }
-  let descJa = "", descEn = "";
-  for (const [k, v] of Object.entries(DESCRIPTOR))
-    if (rest.startsWith(k)) { descJa = v; descEn = DESCRIPTOR_EN[k]; rest = rest.slice(k.length); break; }
-  const phen = PHENOMENA[rest] ?? PHENOMENA[rest.slice(0, 2)];
-  if (!phen) return null;
-  // 日本語：弱い＋にわか＋雨。英語：にわか雨は "Rain showers"、雷は "Thunderstorm with rain"、ほかは "Light rain"
-  const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
-  ja = strength + descJa + phen[0];
-  if (descJa === "にわか") en = `${strengthEn}${lower(phen[1])} showers`;
-  else if (descJa === "雷") en = `${strengthEn}thunderstorm with ${lower(phen[1])}`;
-  else en = `${strengthEn} ${descEn ? descEn + " " : ""}${lower(phen[1])}`.replace(/\s+/g, " ").trim();
-  if (strength === "付近の") en = "In the vicinity: " + en;
-  en = en.charAt(0).toUpperCase() + en.slice(1);
-  return { code: token, ja, en };
+  const m = WEATHER.exec(token ?? "");
+  if (!m || !(m[2] || m[3])) return null;
+  const [strengthJa, strengthEn] = INTENSITY[m[1]] ?? ["", ""];
+  const desc = m[2];
+  const phen = (m[3] === "NSW" ? ["NSW"] : m[3].match(/../g) ?? []).map((k) => PHENOMENA[k]);
+  const listJa = phen.map((p) => p[0]).join("と"), listEn = phen.map((p) => p[1].toLowerCase()).join(" and ");
+  let ja = (DESCRIPTOR[desc] ?? "") + listJa;
+  let en = `${DESCRIPTOR_EN[desc] ?? ""} ${listEn}`;
+  if (desc === "SH") { // 現象が無いとき（VCSH）は、雨か雪かは分からない
+    if (!phen.length) ja = "にわか雨か雪";
+    en = `${listEn} showers`;
+  } else if (desc === "TS") en = phen.length ? `thunderstorm with ${listEn}` : "thunderstorm"; // 現象が無ければ降水のない雷
+  en = (m[1] === "VC" ? en : `${strengthEn} ${en}`).toLowerCase().replace(/\s+/g, " ").trim();
+  en = m[1] === "VC" ? `In the vicinity: ${en}` : en.charAt(0).toUpperCase() + en.slice(1);
+  return { code: token, ja: strengthJa + ja, en };
 }
 
-/** 雲の電文（"FEW030" "BKN016" "OVC015CB" "VV002"）→ { cover, base, code, ja, en }。 */
+const CLOUD_TYPE = { CB: ["積乱雲", "cumulonimbus"], TCU: ["塔状積雲", "towering cumulus"] };
+
+/** 雲の電文（"FEW030" "BKN016CB" "BKN///" "CAVOK" "VV002"）→ { cover, base, code, type, ja, en }。高さが分からなければ base は null。 */
 export function parseCloud(token) {
-  const vv = /^VV(\d{3})$/.exec(token ?? ""); // 垂直視程（雲が不明で、鉛直に見える距離）
-  if (vv) {
-    const base = Number(vv[1]) * 100;
-    return { cover: "VV", base, code: token, ja: `垂直視程 ${base.toLocaleString("en-US")}ft`, en: `Vertical visibility ${base.toLocaleString("en-US")} ft` };
-  }
-  const m = /^(FEW|SCT|BKN|OVC|SKC|CLR|NSC|NCD)(\d{3})?(CB|TCU)?$/.exec(token ?? "");
+  const m = /^(?:(FEW|SCT|BKN|OVC|VV)(\d{3}|\/\/\/)(CB|TCU|\/\/\/)?|(SKC|CLR|NSC|NCD|CAVOK))$/.exec(token ?? "");
   if (!m) return null;
-  const cover = m[1], base = m[2] ? Number(m[2]) * 100 : null;
-  const names = COVER[cover] ?? [cover, cover];
-  const code = cover + (m[2] ?? "");
-  const feet = base == null ? "" : `${base.toLocaleString("en-US")}ft`;
+  if (m[4]) return { cover: m[4], base: null, code: token, type: null, ja: COVER[m[4]][0], en: COVER[m[4]][1] };
+  const cover = m[1], base = m[2] === "///" ? null : Number(m[2]) * 100, type = CLOUD_TYPE[m[3]] ? m[3] : null;
+  const [nameJa, nameEn] = cover === "VV" ? ["垂直視程", "Vertical visibility"] : COVER[cover]; // VV＝雲が不明で、鉛直に見える距離
+  const feet = base?.toLocaleString("en-US");
+  const unknown = cover === "VV" ? ["不明", "unknown"] : ["高さ不明", "height unknown"];
   return {
-    cover, base, code,
-    ja: base == null ? names[0] : `${names[0]} ${feet}`,
-    en: base == null ? names[1] : `${names[1]} ${base.toLocaleString("en-US")} ft`,
+    cover, base, code: cover + m[2] + (type ?? ""), type,
+    ja: `${nameJa} ${base == null ? unknown[0] : `${feet}ft`}${type ? `（${CLOUD_TYPE[type][0]}）` : ""}`,
+    en: `${nameEn} ${base == null ? unknown[1] : `${feet} ft`}${type ? ` (${CLOUD_TYPE[type][1]})` : ""}`,
   };
 }
 
@@ -201,7 +196,9 @@ export function markGroups(tokens) {
   return (tokens ?? []).map((t, i) => (i < 2 || TREND.test(t) ? t : `[${t}]`)).join(" ");
 }
 
-const PAD2 = (n) => String(n).padStart(2, "0");
+// ここから先は、この先の変化と備考。いまの値として読まない
+const AFTER = /^(NOSIG|BECMG|TEMPO|INTER|RMK|PROB\d{2})$/;
+
 const isoJst = (sec) => new Date((sec + 9 * 3600) * 1000).toISOString().replace("Z", "+09:00").replace(/\.\d+/, "");
 const isoZ = (sec) => new Date(sec * 1000).toISOString().replace(/\.\d+/, "");
 
@@ -212,18 +209,21 @@ const isoZ = (sec) => new Date(sec * 1000).toISOString().replace(/\.\d+/, "");
 export function readMetar(raw, meta = {}) {
   const tokens = String(raw ?? "").trim().split(/\s+/).filter(Boolean);
   const start = tokens[0] === "METAR" || tokens[0] === "SPECI" ? 1 : 0;
-  const body = tokens.slice(start + 1); // 空港コードの後ろ
+  const rest = tokens.slice(start + 1).map((t) => t.replace(/=$/, "")); // 空港コードの後ろ
+  const cut = rest.findIndex((t) => AFTER.test(t));
+  const body = cut < 0 ? rest : rest.slice(0, cut);
   const wind = body.map(parseWind).find(Boolean) ?? null;
   const vis = parseVisibility(body.find((t) => t === "CAVOK") ?? body.find((t) => /^\d{4}$/.test(t) || /SM$/.test(t)) ?? "");
   const clouds = body.map(parseCloud).filter(Boolean);
-  const wx = body.map(parseWeather).filter(Boolean)[0] ?? null;
+  const wxAll = body.map(parseWeather).filter(Boolean).map((w) => ({ code: w.code, textJa: w.ja, textEn: w.en }));
   const temp = /^(M?\d{2})\/(M?\d{2})?$/.exec(body.find((t) => /^(M?\d{2})\/M?\d{2}$/.test(t)) ?? "");
-  const qnh = /\bQ(\d{3,4})\b/.exec(raw ?? "");
+  const qnh = /\bQ(\d{3,4})\b/.exec(body.join(" "));
+  const inHg = qnh ? Number(qnh[1]) * 0.02953 : null;
   const num = (s) => (s == null ? null : s.startsWith("M") ? -Number(s.slice(1)) : Number(s));
-  const obs = /^(\d{2})(\d{2})(\d{2})Z$/.exec(body[0] ?? "");
+  const obs = /^(\d{2})(\d{2})(\d{2})Z$/.exec(body.find((t) => /^\d{6}Z$/.test(t)) ?? "");
 
-  const dir = wind ? dirName(wind.dir) : null;
-  const cloudsOut = clouds.map(({ cover, base, code, ja, en }) => ({ cover, base, code, textJa: ja, textEn: en }));
+  const dir = wind && wind.kt > 0 ? dirName(wind.dir) : null; // 静穏の 000 は北ではない
+  const cloudsOut = clouds.map(({ cover, base, code, type, ja, en }) => ({ cover, base, code, type, textJa: ja, textEn: en }));
   return {
     raw: clean(raw, 300),
     marked: markGroups(tokens.map((t) => clean(t, 40))), // 画面の見本のように [ ] で区切ったもの
@@ -235,14 +235,17 @@ export function readMetar(raw, meta = {}) {
     } : null,
     vis: vis ? { m: vis.m, over: !!vis.over, textJa: visibilityText(vis).ja, textEn: visibilityText(vis).en } : null,
     clouds: cloudsOut,
-    wx: wx ? { code: wx.code, textJa: wx.ja, textEn: wx.en } : null,
+    // wx は 1 つの文にまとめたもの（テレビ版はこれだけを読む）。1 つずつ使うときは wxAll
+    wx: wxAll.length ? { code: wxAll.map((w) => w.code).join(" "), textJa: wxAll.map((w) => w.textJa).join("・"), textEn: wxAll.map((w) => w.textEn).join(", ") } : null,
+    wxAll,
     tempC: temp ? num(temp[1]) : null,
     dewpC: temp?.[2] ? num(temp[2]) : null,
     qnh: qnh ? Number(qnh[1]) : null,
-    qnhInHg: qnh ? Math.round(Number(qnh[1]) * 0.02953 * 100) / 100 : null, // 小さく併記するため（1021 → 30.15）
+    qnhInHg: qnh ? Math.round(inHg * 100) / 100 : null, // 小さく併記するため（1021 → 30.15）
+    qnhInHgText: qnh ? inHg.toFixed(2) : null, // 数だと 30.00 が 30 になるので、表示用の文字
     fltCat: meta.fltCat ?? flightCategory(vis?.m ?? null, ceilingOf(cloudsOut)),
     obsDay: obs ? Number(obs[1]) : null,
-    obsTime: obs ? `${PAD2(Number(obs[1]))}${PAD2(Number(obs[2]))}Z` : null,
+    obsTime: obs ? `${obs[2]}${obs[3]}Z` : null,
   };
 }
 

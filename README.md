@@ -124,9 +124,11 @@ METAR アプリが10分おきに読む。**日本の空港 38 件**の METAR（�
 - **METAR の読み解き**（`readMetar`）：電文そのままの `raw` と、画面の見本のように `[ ]` で区切った `marked`（`METAR RJTT [181200Z] [34008KT] … NOSIG`。最初の2語と `BECMG`・`TEMPO`・`NOSIG` などは囲まない）に加えて、
   - `wind`：`dir`（度）・`kt`・`gust`・`variable`（VRB）・`nameJa`（北北西）・`nameEn`（NNW）・`calm`・**`textJa`／`textEn`**（画面にそのまま出せる文。`340° 8kt`・`340° 8kt（突風 15kt）`／`340° 8kt (gusts 15kt)`・`VRB 3kt`・`静穏`／`Calm`。部品ごとの条件分岐ができないので、突風・風向不定・静穏はここで1つにまとめる）
   - `vis`：`m`（メートル。9999 と CAVOK は 10000）・`over`（以上）・`textJa`（10km以上・1.2km・800m）
-  - `clouds`：低い順に `cover`（FEW/SCT/BKN/OVC/VV）・`base`（ft）・`code`（FEW030）・`textJa`（少し 3,000ft）
-  - `wx`：天気（`code`・`textJa`（弱いにわか雨）・`textEn`）。なければ `null`
-  - `tempC`・`dewpC`・`qnh`（hPa）・`qnhInHg`（小さく併記する用。1021 → 30.15）・`fltCat`（VFR/MVFR/IFR/LIFR）
+  - `clouds`：低い順に `cover`（FEW/SCT/BKN/OVC/VV。雲の層がないときは CAVOK/NSC/NCD/SKC/CLR が 1 つ）・`base`（ft。高さ不明は `null`）・`type`（CB/TCU か `null`）・`code`（FEW030CB）・`textJa`（少し 3,000ft（積乱雲））
+  - `wx`：天気（`code`・`textJa`（弱いにわか雨・もや）・`textEn`）。2 つ以上は 1 つの文にまとめる。なければ `null`。1 つずつは **`wxAll`**（同じ形の配列）
+  - **`NOSIG`・`BECMG`・`TEMPO`・`RMK` などより後ろは読まない**（この先の変化と備考。いまの値ではない）
+  - `obsTime`：観測の時刻（`1500Z`）。日は `obsDay`。静穏のときは `nameJa`・`nameEn` が空
+  - `tempC`・`dewpC`・`qnh`（hPa）・`qnhInHg`（小さく併記する用。1021 → 30.15）・`qnhInHgText`（表示用の文字。30.00 の 0 が落ちない）・`fltCat`（VFR/MVFR/IFR/LIFR）
 - **TAF**：`raw`・`marked`・`at`（発行時刻）
 - **時刻**：`at`（日本時間の ISO。例 `2026-10-21T00:00:00+09:00`）と `atZ`（UTC の ISO）。`raw` の中の `201500Z` は観測の時刻
 - **飛行区分**：AWC の `fltCat` をそのまま使う。ないときは視程と天井（BKN・OVC・VV のいちばん低い層）から計算する
@@ -249,8 +251,8 @@ node tools/build-dict.mjs   # 元の辞書は tools/.dict-cache/ に取ってお
       "marked": "METAR RJTT [201500Z] [34008KT] [9999] [FEW030] [18/09] [Q1021] NOSIG",
       "wind": { "dir": 340, "kt": 8, "gust": null, "variable": false, "nameJa": "北北西", "nameEn": "NNW", "calm": false, "textJa": "340° 8kt", "textEn": "340° 8kt" },
       "vis": { "m": 10000, "over": true, "textJa": "10km以上", "textEn": "10 km or more" },
-      "clouds": [ { "cover": "FEW", "base": 3000, "code": "FEW030", "textJa": "少し 3,000ft", "textEn": "Few 3,000 ft" } ],
-      "wx": null, "tempC": 18, "dewpC": 9, "qnh": 1021, "qnhInHg": 30.15, "fltCat": "VFR", "obsTime": "2015Z" },
+      "clouds": [ { "cover": "FEW", "base": 3000, "code": "FEW030", "type": null, "textJa": "少し 3,000ft", "textEn": "Few 3,000 ft" } ],
+      "wx": null, "wxAll": [], "tempC": 18, "dewpC": 9, "qnh": 1021, "qnhInHg": 30.15, "qnhInHgText": "30.15", "fltCat": "VFR", "obsTime": "1500Z" },
     "taf": { "raw": "TAF RJTT 201105Z 2012/2118 30006KT 9999 FEW010 BKN020", "marked": "TAF RJTT [201105Z] [2012/2118] [30006KT] …", "at": "2026-10-20T11:05:00.000Z" } } ] }
 // dict/index.json
 { "version": 1, "dictVersion": "2026.12.16", "words": 100000, "readings": 79952,

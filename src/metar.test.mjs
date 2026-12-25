@@ -41,13 +41,29 @@ assert.equal(parseWeather("BR").ja, "もや");
 assert.equal(parseWeather("NSW").ja, "現象なし");
 assert.equal(parseWeather("//"), null);
 assert.equal(parseWeather("XYZ"), null);
+for (const t of ["", "-", "VC", "RANSW", "RERA", "RJTT", undefined]) assert.equal(parseWeather(t), null, `天気ではない：${t}`);
+for (const [t, ja, en] of [
+  ["VCSH", "付近のにわか雨か雪", "In the vicinity: showers"],
+  ["TS", "雷", "Thunderstorm"],
+  ["VCTS", "付近の雷", "In the vicinity: thunderstorm"],
+  ["SHRASN", "にわか雨と雪", "Rain and snow showers"],
+  ["-SHSN", "弱いにわか雪", "Light snow showers"],
+  ["+TSRAGR", "強い雷雨とひょう", "Heavy thunderstorm with rain and hail"],
+  ["-FZDZ", "弱い着氷性霧雨", "Light freezing drizzle"],
+]) assert.deepEqual(parseWeather(t), { code: t, ja, en });
 
 // 雲（高さは 100ft 単位）
-assert.deepEqual(parseCloud("FEW030"), { cover: "FEW", base: 3000, code: "FEW030", ja: "少し 3,000ft", en: "Few 3,000 ft" });
-assert.deepEqual(parseCloud("VV002"), { cover: "VV", base: 200, code: "VV002", ja: "垂直視程 200ft", en: "Vertical visibility 200 ft" });
+assert.deepEqual(parseCloud("FEW030"), { cover: "FEW", base: 3000, code: "FEW030", type: null, ja: "少し 3,000ft", en: "Few 3,000 ft" });
+assert.deepEqual(parseCloud("VV002"), { cover: "VV", base: 200, code: "VV002", type: null, ja: "垂直視程 200ft", en: "Vertical visibility 200 ft" });
 assert.equal(parseCloud("NSC").base, null);
 assert.equal(parseCloud("BKN016CB").base, 1600);
 assert.equal(parseCloud("XYZ"), null);
+assert.deepEqual(parseCloud("BKN///"), { cover: "BKN", base: null, code: "BKN///", type: null, ja: "大部分 高さ不明", en: "Broken height unknown" });
+assert.equal(parseCloud("FEW020CB").ja, "少し 2,000ft（積乱雲）");
+assert.equal(parseCloud("FEW020CB").code, "FEW020CB");
+assert.equal(parseCloud("SCT025TCU").en, "Scattered 2,500 ft (towering cumulus)");
+assert.equal(parseCloud("NSC").ja, "低い雲なし");
+assert.equal(ceilingOf([parseCloud("BKN///")]), null);
 assert.equal(ceilingOf([parseCloud("FEW010"), parseCloud("BKN008"), parseCloud("OVC015")]), 800, "天井はいちばん低い BKN・OVC");
 assert.equal(ceilingOf([parseCloud("FEW010")]), null, "BKN・OVC がなければ天井なし");
 
@@ -73,7 +89,7 @@ assert.equal(t.dewpC, 9);
 assert.equal(t.qnh, 1021);
 assert.equal(t.qnhInHg, 30.15, "inHg（小さく併記する）");
 assert.equal(t.fltCat, "VFR", "暖かく視程も天井もよいので VFR");
-assert.equal(t.obsTime, "2015Z");
+assert.equal(t.obsTime, "1500Z");
 
 // 雨・霧・風向不定も読む
 const rain = readMetar("METAR RJTT 201500Z 34008G18KT 360V070 1200 -SHRA BR BKN008 OVC015 18/17 Q1008");
@@ -81,9 +97,12 @@ assert.equal(rain.wind.gust, 18);
 assert.equal(rain.wind.textJa, "340° 8kt（突風 18kt）", "突風は文に入れる（部品ごとの条件分岐ができないため）");
 assert.equal(rain.wind.textEn, "340° 8kt (gusts 18kt)");
 assert.equal(rain.vis.textJa, "1.2km");
-assert.equal(rain.wx.textJa, "弱いにわか雨");
+assert.equal(rain.wx.textJa, "弱いにわか雨・もや", "2 つ目からも落とさない");
+assert.equal(rain.wx.code, "-SHRA BR");
+assert.equal(rain.wx.textEn, "Light rain showers, Mist");
+assert.deepEqual(rain.wxAll.map((w) => w.code), ["-SHRA", "BR"]);
 assert.equal(rain.fltCat, "LIFR", "天井 800ft で IFR、視程 1.2km（0.75マイル）で LIFR");
-assert.equal(rain.obsTime, "2015Z");
+assert.equal(rain.obsTime, "1500Z");
 const fog = readMetar("METAR RJAA 201500Z VRB02KT 0800 FG VV002 12/12 Q1005");
 assert.equal(fog.wind.variable, true);
 assert.equal(fog.wind.nameJa, "風向不定");
@@ -98,8 +117,27 @@ assert.equal(fog.tempC, 12);
 assert.equal(fog.dewpC, 12);
 const cavok = readMetar("METAR RJBB 201500Z 20015KT CAVOK 25/12 Q1015");
 assert.equal(cavok.vis.textJa, "10km以上");
-assert.deepEqual(cavok.clouds, []);
+assert.equal(cavok.clouds[0].textJa, "5,000ft 未満に雲なし", "CAVOK は「雲なし」ではない");
 assert.equal(cavok.fltCat, "VFR");
+
+// この先の変化（TEMPO など）と備考は、いまの値に混ぜない
+for (const tail of ["TEMPO 4000 SHRA BKN008", "BECMG TL0800 -RA BR", "NOSIG RMK 1CU020 A3000", "RMK Q0999 TS"]) {
+  const now = readMetar(`METAR RJTT 240500Z 18005KT 9999 FEW020 12/05 Q1016 ${tail}`);
+  assert.equal(now.wx, null, tail);
+  assert.deepEqual(now.wxAll, []);
+  assert.deepEqual(now.clouds.map((c) => c.code), ["FEW020"], tail);
+  assert.equal(now.qnh, 1016);
+  assert.equal(now.obsTime, "0500Z");
+  assert.equal(now.obsDay, 24);
+}
+// 静穏の 000 は北ではない・気圧の表示は小数 2 桁
+assert.equal(calm.wind.nameJa, "");
+assert.equal(calm.wind.calm, true);
+assert.equal(readMetar("METAR RJTT 240500Z 36005KT 9999 FEW020 12/05 Q1016").wind.nameJa, "北");
+const inHg = readMetar("METAR RJTT 240500Z 36005KT 9999 FEW020 12/05 Q1016=");
+assert.equal(inHg.qnhInHg, 30);
+assert.equal(inHg.qnhInHgText, "30.00");
+assert.equal(readMetar("").qnhInHgText, null, "空でも落ちない");
 
 // 表：空港は重複なし、観測がなければ metar は null、いちばん新しい報告を使う
 const icaos = AIRPORTS.map((a) => a.icao);
