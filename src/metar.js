@@ -92,6 +92,34 @@ export function windText(w) {
   return { textJa: `${w.dir}° ${w.kt}kt${gustJa}`, textEn: `${w.dir}° ${w.kt}kt${gustEn}` };
 }
 
+/** 風の電文を画面へ渡す形にする（静穏の 000 は北ではない）。 */
+function windOut(w) {
+  if (!w) return null;
+  const dir = w.kt > 0 ? dirName(w.dir) : null;
+  return { dir: w.dir, kt: w.kt, gust: w.gust, variable: w.variable, nameJa: w.variable ? "風向不定" : dir?.ja ?? "", nameEn: w.variable ? "Variable" : dir?.en ?? "", calm: w.kt === 0 };
+}
+
+/** 風向の変動（"150V220"）→ { from, to }。from から時計回りに to まで（"340V020" は北をまたぐ）。 */
+export function parseVarying(token) {
+  const m = /^(\d{3})V(\d{3})$/.exec(token ?? "");
+  return m && m[1] <= "360" && m[2] <= "360" ? { from: Number(m[1]), to: Number(m[2]) } : null;
+}
+
+const RVR_TREND = { U: ["よくなっている", "improving"], D: ["わるくなっている", "getting worse"], N: ["変化なし", "no change"] };
+
+/** 滑走路の見え方（"R08/0500V1400N"。P は以上、M は未満）→ { runway, m, limit, toM, toLimit, trend, textJa, textEn }。 */
+export function parseRvr(token) {
+  const m = /^R(\d{2}[LRC]?)\/([PM]?)(\d{4})(?:V([PM]?)(\d{4}))?([UDN])?$/.exec(token ?? "");
+  if (!m) return null;
+  const at = (k, v, en) => `${Number(v).toLocaleString("en-US")}${en ? " m" : "m"}${{ P: en ? " or more" : "以上", M: en ? " or less" : "未満" }[k] ?? ""}`;
+  const trend = RVR_TREND[m[6]];
+  return {
+    runway: m[1], m: Number(m[3]), limit: m[2] || null, toM: m[5] ? Number(m[5]) : null, toLimit: m[4] || null, trend: m[6] ?? null,
+    textJa: at(m[2], m[3]) + (m[5] ? `～${at(m[4], m[5])}` : "") + (trend ? `（${trend[0]}）` : ""),
+    textEn: at(m[2], m[3], true) + (m[5] ? ` to ${at(m[4], m[5], true)}` : "") + (trend ? ` (${trend[1]})` : ""),
+  };
+}
+
 /** 視程の電文 → メートル（"9999" と "CAVOK" は 10000 以上）。 */
 export function parseVisibility(token) {
   if (!token) return null;
@@ -222,17 +250,16 @@ export function readMetar(raw, meta = {}) {
   const num = (s) => (s == null ? null : s.startsWith("M") ? -Number(s.slice(1)) : Number(s));
   const obs = /^(\d{2})(\d{2})(\d{2})Z$/.exec(body.find((t) => /^\d{6}Z$/.test(t)) ?? "");
 
-  const dir = wind && wind.kt > 0 ? dirName(wind.dir) : null; // 静穏の 000 は北ではない
   const cloudsOut = clouds.map(({ cover, base, code, type, ja, en }) => ({ cover, base, code, type, textJa: ja, textEn: en }));
   return {
     raw: clean(raw, 300),
     marked: markGroups(tokens.map((t) => clean(t, 40))), // 画面の見本のように [ ] で区切ったもの
     wind: wind ? {
-      dir: wind.dir, kt: wind.kt, gust: wind.gust, variable: wind.variable,
-      nameJa: wind.variable ? "風向不定" : dir?.ja ?? "", nameEn: wind.variable ? "Variable" : dir?.en ?? "",
-      calm: wind.kt === 0,
+      ...windOut(wind),
       ...windText(wind), // 画面にそのまま出せる文（突風・風向不定を含む）
     } : null,
+    windVar: body.map(parseVarying).find(Boolean) ?? null, // 風向の変動
+    rvr: body.map(parseRvr).filter(Boolean), // 滑走路の見え方
     vis: vis ? { m: vis.m, over: !!vis.over, textJa: visibilityText(vis).ja, textEn: visibilityText(vis).en } : null,
     clouds: cloudsOut,
     // wx は 1 つの文にまとめたもの（テレビ版はこれだけを読む）。1 つずつ使うときは wxAll
@@ -247,6 +274,70 @@ export function readMetar(raw, meta = {}) {
     obsDay: obs ? Number(obs[1]) : null,
     obsTime: obs ? `${obs[2]}${obs[3]}Z` : null,
   };
+}
+
+const slim = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== false && v !== "" && !(Array.isArray(v) && !v.length)));
+const TAF_CHANGE = /^(BECMG|TEMPO|INTER|PROB\d{2}|FM\d{6})$/;
+const HOUR = 3600;
+
+/** TAF の日と時（"2524" は 25 日の 24 時）→ 秒。月は書いていないので、発表の時刻にいちばん近い月とみなす。 */
+function tafTime(day, hour, min, issueSec) {
+  const i = new Date(issueSec * 1000);
+  return [-1, 0, 1].map((n) => {
+    const first = new Date(Date.UTC(i.getUTCFullYear(), i.getUTCMonth() + n, 1)), last = new Date(Date.UTC(i.getUTCFullYear(), i.getUTCMonth() + n + 1, 0)).getUTCDate();
+    return day <= last ? first.getTime() / 1000 + ((day - 1) * 24 + hour) * HOUR + min * 60 : null; // 31 日の無い月は飛ばす
+  }).filter((t) => t != null).reduce((a, b) => (Math.abs(b - issueSec) < Math.abs(a - issueSec) ? b : a));
+}
+
+/**
+ * 予報（TAF）を時間帯ごとに読む。→ { from, to, periods: [{ type, prob, from, to, wind, vis, wxAll, clouds, fltCat }] }。読めなければ null。
+ * type は BASE（はじめ）・BECMG（この間に変わる）・TEMPO（一時的に。INTER も）・PROB（その確率で）・FM（ここから）。from・to は秒。
+ * 風・視程・天気・雲は、その時間帯に書いてあるものだけを入れる。無いもの（null・false・空の一覧）は欄ごと省く。
+ * fltCat は、視程か雲が書いてある時間帯だけ。片方しか無ければ、もう片方はそのときの予報（はじめ＋それまでの BECMG）で補う。
+ */
+export function readTaf(raw, issueSec) {
+  const tokens = String(raw ?? "").trim().replace(/=$/, "").split(/\s+/), cut = tokens.indexOf("RMK");
+  const list = cut < 0 ? tokens : tokens.slice(0, cut), SPAN = /^(\d{2})(\d{2})\/(\d{2})(\d{2})$/;
+  const span = (t) => { const m = SPAN.exec(t ?? ""); return m ? [tafTime(+m[1], +m[2], 0, issueSec), tafTime(+m[3], +m[4], 0, issueSec)] : null; };
+  const start = list.findIndex((t) => SPAN.test(t));
+  if (start < 0 || !Number.isFinite(issueSec) || list.includes("CNL") || list.includes("NIL")) return null; // 取り消し・発表なし
+  const [from, to] = span(list[start]);
+  const groups = [{ type: "BASE", prob: null, from, to, body: [] }];
+  for (let i = start + 1; i < list.length; i++) {
+    const t = list[i];
+    let g = groups.at(-1);
+    if (!TAF_CHANGE.test(t)) { g.body.push(t); continue; }
+    if (t.startsWith("FM")) {
+      const at = tafTime(+t.slice(2, 4), +t.slice(4, 6), +t.slice(6), issueSec);
+      for (const x of groups) if (x.type === "FM" || x.type === "BASE") x.to = Math.min(x.to, at);
+      groups.push({ type: "FM", prob: null, from: at, to, body: [] });
+      continue;
+    }
+    g = { type: t === "INTER" ? "TEMPO" : t.slice(0, 4) === "PROB" ? "PROB" : t, prob: t.startsWith("PROB") ? +t.slice(4) : null, body: [] };
+    if (g.prob && /^(TEMPO|INTER)$/.test(list[i + 1])) { g.type = "TEMPO"; i++; } // PROB30 TEMPO
+    const s = span(list[i + 1]);
+    if (!s) return null; // 時間の無い変化は、いつのことか分からない
+    i++;
+    groups.push({ ...g, from: s[0], to: s[1] });
+  }
+  const known = []; // はじめ・FM・BECMG の、変わり終わる時刻と中身
+  const periods = groups.map(({ type, prob, from, to, body }) => {
+    const wind = windOut(body.map(parseWind).find(Boolean));
+    const v = parseVisibility(body.find((t) => t === "CAVOK" || /^\d{4}$/.test(t)));
+    const clouds = body.map(parseCloud).filter(Boolean);
+    const main = type === "BASE" || type === "FM";
+    const seen = { m: v?.m ?? null, clouds: clouds.length ? clouds : null };
+    if (!main) for (const k of known) if (k.at <= from) { seen.m = v?.m ?? k.m ?? seen.m; if (!clouds.length) seen.clouds = k.clouds ?? seen.clouds; }
+    if (main) known.length = 0; // FM は、そこから先がすべて入れ替わる
+    if (main || type === "BECMG") known.push({ at: main ? from : to, ...seen });
+    return slim({
+      type, prob, from, to, wind: wind && slim(wind), vis: v ? { m: v.m } : null,
+      wxAll: body.map(parseWeather).filter(Boolean).map((w) => ({ code: w.code, textJa: w.ja, textEn: w.en })),
+      clouds: clouds.map(({ cover, base, type: kind, ja, en }) => slim(base == null ? { cover, type: kind, textJa: ja, textEn: en } : { cover, base, type: kind })),
+      fltCat: v || clouds.length ? flightCategory(seen.m, ceilingOf(seen.clouds ?? [])) : null,
+    });
+  });
+  return { from, to, periods };
 }
 
 /** 空港ごとの表示（一覧の色・詳細）。 */
@@ -293,6 +384,21 @@ export function buildMetar(rows = [], tafRows = [], now = Date.now()) {
   };
 }
 
+/** 予報の時間帯（v1/feed/metar-taf.json）。テレビ版は読まないので、metar.json を大きくしないよう分ける。at は metar.json の taf.at と同じもの。 */
+export function buildTaf(tafRows = [], now = Date.now()) {
+  const tafByIcao = latestBy(tafRows, ["issueTime", "bulletinTime"]);
+  return {
+    version: 1,
+    updated: Math.floor(now / 1000),
+    source: "NOAA Aviation Weather Center",
+    notice: "実際の運航には使わないでください",
+    airports: AIRPORTS.flatMap(({ icao }) => {
+      const row = tafByIcao.get(icao), taf = row && readTaf(row.rawTAF, Date.parse(row.issueTime) / 1000);
+      return taf ? [{ icao, at: row.issueTime, ...taf }] : [];
+    }),
+  };
+}
+
 // ---- 動かす ----
 
 // 空港コードを並べて1回で取る（`hours` は付けない。付けると報告が複数返り、多いときに取りこぼす）。
@@ -313,22 +419,22 @@ async function sha256(text) {
 const kvGet = async (env, key) => (await env.DB.prepare("SELECT value FROM kv WHERE key = ?").bind(key).first())?.value ?? null;
 const kvSet = (env, key, value) => env.DB.prepare("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(key, String(value));
 
-/** 空港ぶんをまとめて取る（METAR と TAF で2回）。 */
+/** 空港ぶんをまとめて取る（METAR と TAF で2回）。→ { metar, taf } */
 export async function fetchMetar(now = Date.now()) {
   const [rows, tafRows] = await Promise.all([
     getJson(`metar?ids=${ids()}&format=json`),
     getJson(`taf?ids=${ids()}&format=json`).catch(() => []), // TAF は取れなくても METAR は出す
   ]);
-  return buildMetar(rows, tafRows, now);
+  return { metar: buildMetar(rows, tafRows, now), taf: buildTaf(tafRows, now) };
 }
 
 export async function runMetar(env, { force = false } = {}) {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)").run();
-  const table = await fetchMetar();
-  const { updated, ...body } = table;
-  const hash = await sha256(JSON.stringify(body));
+  const { metar: table, taf } = await fetchMetar();
+  const updated = table.updated;
+  const hash = await sha256(JSON.stringify([{ ...table, updated: 0 }, { ...taf, updated: 0 }]));
   if (!force && hash === await kvGet(env, "metar.hash")) return { ok: true, changed: false };
-  await publish(env, { "v1/feed/metar.json": JSON.stringify(table) }, "航空気象を更新");
+  await publish(env, { "v1/feed/metar.json": JSON.stringify(table), "v1/feed/metar-taf.json": JSON.stringify(taf) }, "航空気象を更新");
   await kvSet(env, "metar.hash", hash).run();
   return { ok: true, changed: true, updated, airports: table.airports.length };
 }

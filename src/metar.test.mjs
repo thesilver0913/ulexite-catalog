@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   AIRPORTS, dirName, parseWind, parseVisibility, visibilityText, parseWeather, parseCloud,
-  ceilingOf, flightCategory, readMetar, buildMetar, markGroups,
+  ceilingOf, flightCategory, readMetar, buildMetar, markGroups, parseVarying, parseRvr, readTaf, buildTaf,
 } from "./metar.js";
 
 // 風向の16方位
@@ -171,4 +171,46 @@ assert.equal(
   "TAF RJTT [181100Z] [1812/1918] [34010KT] [9999] [FEW030] BECMG [1900/1903] [18006KT]",
 );
 assert.equal(withTaf.airports[0].taf.at, "2026-10-20T11:05:00.000Z");
+
+// 風向の変動・滑走路の見え方
+assert.deepEqual(parseVarying("340V020"), { from: 340, to: 20 });
+for (const t of ["150V", "400V020", "34008KT", undefined]) assert.equal(parseVarying(t), null);
+assert.deepEqual(parseRvr("R08/0500V1400N"), { runway: "08", m: 500, limit: null, toM: 1400, toLimit: null, trend: "N", textJa: "500m～1,400m（変化なし）", textEn: "500 m to 1,400 m (no change)" });
+assert.equal(parseRvr("R34L/P2000U").textJa, "2,000m以上（よくなっている）");
+assert.equal(parseRvr("R16R/M0050VP2000").textEn, "50 m or less to 2,000 m or more");
+for (const t of ["R12/////", "RERA", "R1/0500", undefined]) assert.equal(parseRvr(t), null);
+const bad = readMetar("METAR RJCH 250900Z 06007KT 030V090 1000 R12/2000N R30/0600D -SN FEW003 BKN008 00/M00 Q1002 TEMPO R12/0100");
+assert.deepEqual(bad.windVar, { from: 30, to: 90 });
+assert.deepEqual(bad.rvr.map((r) => r.runway), ["12", "30"], "TEMPO の先は入れない");
+assert.equal(bad.vis.m, 1000);
+assert.equal(t.windVar, null);
+assert.deepEqual(t.rvr, []);
+
+// 予報（TAF）
+const at = (s) => Date.parse(s) / 1000;
+const jan = readTaf("TAF RJTT 232305Z 2400/2506 34006KT 9999 FEW020 SCT050 BECMG 2400/2402 20004KT BECMG 2406/2408 32006KT TEMPO 2500/2503 FEW005 BKN008 TEMPO 2503/2506 4000 RA BR FEW005 BKN008=", at("2026-12-23T23:05:00Z"));
+assert.deepEqual([jan.from, jan.to], [at("2026-12-24T00:00:00Z"), at("2026-12-25T06:00:00Z")]);
+assert.deepEqual(jan.periods.map((p) => [p.type, p.fltCat]), [["BASE", "VFR"], ["BECMG", undefined], ["BECMG", undefined], ["TEMPO", "IFR"], ["TEMPO", "IFR"]], "設計の見本と同じ");
+assert.equal(jan.periods[1].wind.nameJa, "南南西");
+assert.deepEqual(Object.keys(jan.periods[1]), ["type", "from", "to", "wind"], "書いていないものは入れない");
+assert.deepEqual(jan.periods[1].wind, { dir: 200, kt: 4, nameJa: "南南西", nameEn: "SSW" });
+assert.deepEqual(jan.periods[4].wxAll.map((w) => w.textJa), ["雨", "もや"]);
+// 片方しか書いていないときは、そのときの予報で補う（雲 400ft のまま視程だけ変わる → LIFR）
+const mix = readTaf("TAF AMD RJCC 250505Z 2506/2612 10005KT 9999 BKN004 TEMPO 2507/2508 4000 BR BECMG 2510/2512 SCT030 TEMPO 2511/2513 4000 TEMPO 2513/2515 5000 NSW", at("2026-12-25T05:05:00Z"));
+assert.deepEqual(mix.periods.map((p) => p.fltCat), ["LIFR", "LIFR", "VFR", "LIFR", "MVFR"], "BECMG は変わり終わってから効く");
+// 月・年をまたぐ・24 時・FM・PROB
+const fm = readTaf("TAF RJFF 311705Z 3118/0124 VRB03KT CAVOK FM010230 18015G25KT 3000 -SHRA BKN012 PROB30 TEMPO 0106/0109 TSRA PROB40 0109/0110 0800 FG", at("2026-12-31T17:05:00Z"));
+assert.deepEqual([fm.from, fm.to], [at("2026-12-31T18:00:00Z"), at("2027-01-02T00:00:00Z")]);
+assert.deepEqual(fm.periods.map((p) => [p.type, p.prob ?? null, p.from, p.to]), [
+  ["BASE", null, fm.from, at("2027-01-01T02:30:00Z")], ["FM", null, at("2027-01-01T02:30:00Z"), fm.to],
+  ["TEMPO", 30, at("2027-01-01T06:00:00Z"), at("2027-01-01T09:00:00Z")], ["PROB", 40, at("2027-01-01T09:00:00Z"), at("2027-01-01T10:00:00Z")],
+]);
+assert.equal(fm.periods[0].clouds[0].textJa, "5,000ft 未満に雲なし");
+assert.equal(readTaf("TAF RJTT 010005Z 0100/0206 34006KT 9999", at("2027-03-01T00:05:00Z")).to, at("2027-03-02T06:00:00Z"));
+assert.equal(readTaf("TAF RJTT 282305Z 0100/0206 34006KT 9999", at("2027-02-28T23:05:00Z")).from, at("2027-03-01T00:00:00Z"), "2 月の末");
+for (const x of ["", "TAF RJTT NIL", "TAF AMD RJTT 250505Z 2506/2612 CNL", "TAF RJTT 250505Z 2506/2612 34006KT TEMPO 4000"]) assert.equal(readTaf(x, at("2026-12-25T05:05:00Z")), null, x);
+assert.equal(readTaf("TAF RJTT 250505Z 2506/2612 34006KT", NaN), null, "発表の時刻が無ければ読まない");
+assert.deepEqual(Object.keys(withTaf.airports[0].taf), ["raw", "marked", "at"], "時間帯は metar.json に入れない");
+const tafs = buildTaf([{ icaoId: "RJTT", rawTAF: "TAF RJTT 201105Z 2012/2118 30006KT 9999 FEW020", issueTime: "2026-10-20T11:05:00.000Z" }, { icaoId: "RJAA", rawTAF: "TAF RJAA NIL", issueTime: "2026-10-20T11:05:00.000Z" }], 1000);
+assert.deepEqual([tafs.updated, tafs.airports.map((a) => [a.icao, a.at, a.periods.length])], [1, [["RJTT", "2026-10-20T11:05:00.000Z", 1]]]);
 console.log("ok");

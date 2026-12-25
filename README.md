@@ -10,7 +10,7 @@ VRChat ワールド向けのテレビ「Ulexite TV」の共通サーバー。Clo
 | `map` 天気の地図の点（アメダスの気温・震度の観測点・震源） | `/v1/feed/weather-map.json` | 稼働 |
 | `map` 天気の地図の面（雨雲・警報・津波の透明画像。GitHub Actions が作る） | `/v1/feed/img/` | 稼働 |
 | `timezones` 時差と夏時間の表・主要都市（IANA のタイムゾーンデータから計算） | `/v1/timezones.json` | 稼働 |
-| `metar` 航空気象（METAR・TAF の読み解き。NOAA Aviation Weather Center） | `/v1/feed/metar.json` | 稼働 |
+| `metar` 航空気象（METAR・TAF の読み解き。NOAA Aviation Weather Center） | `/v1/feed/metar.json`・`/v1/feed/metar-taf.json` | 稼働 |
 | かな漢字変換の辞書（Mozc の辞書から。手元で作って main に置く） | `/v1/dict/` | 稼働 |
 | アプリ・ワールドのカタログ | `/v1/apps/` など | 予定 |
 
@@ -127,7 +127,10 @@ METAR アプリが10分おきに読む。**日本の空港 38 件**の METAR（�
   - `clouds`：低い順に `cover`（FEW/SCT/BKN/OVC/VV。雲の層がないときは CAVOK/NSC/NCD/SKC/CLR が 1 つ）・`base`（ft。高さ不明は `null`）・`type`（CB/TCU か `null`）・`code`（FEW030CB）・`textJa`（少し 3,000ft（積乱雲））
   - `wx`：天気（`code`・`textJa`（弱いにわか雨・もや）・`textEn`）。2 つ以上は 1 つの文にまとめる。なければ `null`。1 つずつは **`wxAll`**（同じ形の配列）
   - **`NOSIG`・`BECMG`・`TEMPO`・`RMK` などより後ろは読まない**（この先の変化と備考。いまの値ではない）
+  - `windVar`：風向の変動（`{ from: 150, to: 220 }`。`from` から時計回りに `to` まで）。なければ `null`
+  - `rvr`：滑走路の見え方の配列（`runway`・`m`・`limit`（`P` 以上・`M` 未満）・`toM`・`toLimit`・`trend`（U/D/N）・`textJa`・`textEn`）
   - `obsTime`：観測の時刻（`1500Z`）。日は `obsDay`。静穏のときは `nameJa`・`nameEn` が空
+- **TAF の読み解き**（`readTaf` → `metar-taf.json`）：時間帯ごとの `type`（`BASE` はじめ・`BECMG`・`TEMPO`・`PROB`・`FM`）・`prob`・`from`・`to`・`wind`・`vis`・`wxAll`・`clouds`・`fltCat`。書いてあるものだけを入れる。区分は視程か雲が書いてある時間帯だけに付け、片方しか無ければ、もう片方をそのときの予報（はじめ＋変わり終わった `BECMG`）で補う。月は書いていないので、発表の時刻に近い月とみなす。`CNL`・`NIL`・時間の読めないものは入れない。**テレビ版が読む `metar.json` を大きくしないため、別のファイルにする**（`at` が `metar.json` の `taf.at` と同じときだけ使う）
   - `tempC`・`dewpC`・`qnh`（hPa）・`qnhInHg`（小さく併記する用。1021 → 30.15）・`qnhInHgText`（表示用の文字。30.00 の 0 が落ちない）・`fltCat`（VFR/MVFR/IFR/LIFR）
 - **TAF**：`raw`・`marked`・`at`（発行時刻）
 - **時刻**：`at`（日本時間の ISO。例 `2026-10-21T00:00:00+09:00`）と `atZ`（UTC の ISO）。`raw` の中の `201500Z` は観測の時刻
@@ -254,6 +257,12 @@ node tools/build-dict.mjs   # 元の辞書は tools/.dict-cache/ に取ってお
       "clouds": [ { "cover": "FEW", "base": 3000, "code": "FEW030", "type": null, "textJa": "少し 3,000ft", "textEn": "Few 3,000 ft" } ],
       "wx": null, "wxAll": [], "tempC": 18, "dewpC": 9, "qnh": 1021, "qnhInHg": 30.15, "qnhInHgText": "30.15", "fltCat": "VFR", "obsTime": "1500Z" },
     "taf": { "raw": "TAF RJTT 201105Z 2012/2118 30006KT 9999 FEW010 BKN020", "marked": "TAF RJTT [201105Z] [2012/2118] [30006KT] …", "at": "2026-10-20T11:05:00.000Z" } } ] }
+// feed/metar-taf.json（予報の時間帯。時刻は秒。無いものは欄ごと省く）
+{ "version": 1, "updated": 1760500000, "source": "NOAA Aviation Weather Center", "notice": "実際の運航には使わないでください",
+  "airports": [ { "icao": "RJTT", "at": "2026-12-23T23:05:00.000Z", "from": 1798070400, "to": 1798178400, "periods": [
+    { "type": "BASE", "from": 1798070400, "to": 1798178400, "wind": { "dir": 340, "kt": 6, "nameJa": "北北西", "nameEn": "NNW" }, "vis": { "m": 10000 },
+      "clouds": [ { "cover": "FEW", "base": 2000 }, { "cover": "SCT", "base": 5000 } ], "fltCat": "VFR" },
+    { "type": "TEMPO", "from": 1798167600, "to": 1798178400, "vis": { "m": 4000 }, "wxAll": [ { "code": "RA", "textJa": "雨", "textEn": "Rain" } ], "clouds": [ { "cover": "BKN", "base": 800 } ], "fltCat": "IFR" } ] } ] }
 // dict/index.json
 { "version": 1, "dictVersion": "2026.12.16", "words": 100000, "readings": 79952,
   "format": "tsv", "ext": "txt", "files": [ "3041", "3042", …, "3096" ], "maxCandidates": 8,
