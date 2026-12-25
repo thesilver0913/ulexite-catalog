@@ -149,7 +149,7 @@ export function visibilityText(vis) {
 
 // 天気（現況）の種類。intensity・descriptor・現象の組み合わせで読む。
 const INTENSITY = { "-": ["弱い", "Light"], "+": ["強い", "Heavy"], VC: ["付近の", "In the vicinity"] };
-const DESCRIPTOR = { MI: "浅い", PR: "部分的に", BC: "帯状の", DR: "風に舞う", BL: "吹雪の", SH: "にわか", TS: "雷", FZ: "着氷性" };
+const DESCRIPTOR = { MI: "浅い", PR: "部分的に", BC: "帯状の", DR: "低く舞う", BL: "高く舞う", SH: "にわか", TS: "雷", FZ: "着氷性" };
 const DESCRIPTOR_EN = { MI: "Shallow", PR: "Partial", BC: "Patches of", DR: "Low drifting", BL: "Blowing", SH: "Showers", TS: "Thunderstorm", FZ: "Freezing" };
 const PHENOMENA = {
   DZ: ["霧雨", "Drizzle"], RA: ["雨", "Rain"], SN: ["雪", "Snow"], SG: ["霧雪", "Snow grains"], IC: ["氷晶", "Ice crystals"],
@@ -171,6 +171,7 @@ export function parseWeather(token) {
   const listJa = phen.map((p) => p[0]).join("と"), listEn = phen.map((p) => p[1].toLowerCase()).join(" and ");
   let ja = (DESCRIPTOR[desc] ?? "") + listJa;
   let en = `${DESCRIPTOR_EN[desc] ?? ""} ${listEn}`;
+  if (m[3] === "SN" && (desc === "DR" || desc === "BL")) ja = desc === "DR" ? "低い地ふぶき" : "高い地ふぶき"; // 気象庁の呼び名
   if (desc === "SH") { // 現象が無いとき（VCSH）は、雨か雪かは分からない
     if (!phen.length) ja = "にわか雨か雪";
     en = `${listEn} showers`;

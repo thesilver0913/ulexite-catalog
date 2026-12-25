@@ -50,6 +50,10 @@ for (const [t, ja, en] of [
   ["-SHSN", "弱いにわか雪", "Light snow showers"],
   ["+TSRAGR", "強い雷雨とひょう", "Heavy thunderstorm with rain and hail"],
   ["-FZDZ", "弱い着氷性霧雨", "Light freezing drizzle"],
+  ["BLSN", "高い地ふぶき", "Blowing snow"],
+  ["DRSN", "低い地ふぶき", "Low drifting snow"],
+  ["BLSA", "高く舞う砂", "Blowing sand"],
+  ["DRDU", "低く舞う砂じん", "Low drifting dust"],
 ]) assert.deepEqual(parseWeather(t), { code: t, ja, en });
 
 // 雲（高さは 100ft 単位）
