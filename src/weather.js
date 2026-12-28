@@ -199,6 +199,7 @@ export function buildDays(forecast, now, areas = null, station = null) {
   const sa = st && stationArea(st, station);
   if (sa) st.timeDefines.forEach((t, i) => { // 0時の値は最低、9時の値は最高
     const v = num(sa.temps?.[i]);
+    if (t.slice(11, 13) === "00" && t.slice(0, 10) === short.reportDatetime?.slice(0, 10)) return; // 発表した日の0時の値には最高が入っている（朝の最低はもう過ぎている）
     set(day(t), t.slice(11, 13) === "00" ? "min" : "max", v);
   });
 

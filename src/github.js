@@ -110,7 +110,7 @@ export async function flushBatch(env, fallback = "データを更新") {
 async function resetHashes(env) {
   try {
     await env.DB.prepare(
-      "DELETE FROM kv WHERE key IN ('common.hash', 'metar.hash', 'map.hash', 'radio.hash') OR key LIKE 'weather.%'",
+      "DELETE FROM kv WHERE key IN ('common.hash', 'common.stamp', 'metar.hash', 'map.hash', 'radio.hash') OR key LIKE 'weather.%'",
     ).run();
   } catch (e) {
     console.log("reset hashes failed: " + e.message);

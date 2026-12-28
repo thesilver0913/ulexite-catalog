@@ -5,19 +5,21 @@ import { publish } from "./github.js";
 import { clean } from "./catalog.js";
 
 /** 本体（Ulexite TV）の最新のバージョン。リリースのたびに上げる。 */
-export const LATEST_TV_VERSION = "0.2.0";
+export const LATEST_TV_VERSION = "0.4.0";
 
 /**
  * この feed の中身の作り方の版。作り方を変えたら上げる。
  * 気象庁のデータが変わっていなくても、次の実行で作り直して書き出す（デプロイしただけでは書き出されない、を防ぐ）。
  */
-export const COMMON_BUILD = "4";
+export const COMMON_BUILD = "5";
 
 const JMA = "https://www.jma.go.jp/bosai";
 const MAX_QUAKES = 10;
 const MAX_AREAS = 20;
 // GitHub Pages（ブランチから公開）は1時間に10回が目安。動画の書き出しの分を残して、7分に1回まで
 const MIN_PUBLISH_GAP = 7 * 60;
+// 中身が同じでも、これだけ経ったら updated を新しくして書き出す（読む側が「サーバーが止まった」と「何も起きていない」を見分けるため）
+const HEARTBEAT = 30 * 60;
 
 // ---- 地震 ----
 
@@ -79,19 +81,41 @@ function tsunamiRank(kind) {
 }
 const TSUNAMI_LEVEL = ["", "津波注意報", "津波警報", "大津波警報"];
 
-/** 津波の一覧（tsunami/data/list.json）の最新の発表が警報・注意報を含むならそれを、ないなら null。 */
+/**
+ * 津波の一覧（tsunami/data/list.json）で、予報区ごとの種類（kind）が付いた最新の発表が警報・注意報を含むならそれを、ないなら null。
+ * 「津波観測に関する情報」など kind のない発表が最新でも、出ている警報を消さない。取り消された発表は見ない。訓練（_K 付き）も見ない。
+ */
 export function activeTsunami(list, now = Date.now()) {
-  const recent = list.filter((e) => e.ift === "発表" && now - Date.parse(e.rdt) < 48 * 3600e3) // ponytail: 解除の発表を取りこぼしても2日で消える
+  const canceled = (e) => list.some((c) => c.ift === "取消" && c.eid === e.eid && c.ttl === e.ttl && c.rdt >= e.rdt);
+  const [e] = list.filter((e) => (e.ift === "発表" || e.ift === "訂正") && e.kind?.length && !canceled(e) &&
+    now - Date.parse(e.rdt) < 48 * 3600e3) // ponytail: 解除の発表を取りこぼしても2日で消える
     .sort((a, b) => (b.rdt > a.rdt ? 1 : -1));
-  const e = recent[0];
   const rank = Math.max(0, ...(e?.kind ?? []).map((k) => tsunamiRank(k.kind)));
   return rank ? { entry: e, level: TSUNAMI_LEVEL[rank], rank } : null;
+}
+
+/**
+ * 警報・注意報の出ている予報区（重い順。同じ重さは気象庁の並び）。値は気象庁の文字のまま。
+ * height：予想の高さ（"10"・"<0.2"（未満）・">10"（超）。単位は m。数字でないときは「巨大」「高い」）
+ * arrival：第1波の到達予想時刻（ISO）。condition：「ただちに津波来襲と予測」など。どちらも、ないときは ""
+ */
+function tsunamiAreas(detail) {
+  return [detail?.Body?.Tsunami?.Forecast?.Item ?? []].flat()
+    .map((i) => ({
+      name: clean(i.Area?.Name, 40), nameEn: clean(i.Area?.enName, 80), rank: tsunamiRank(i.Category?.Kind?.Name),
+      height: clean(i.MaxHeight?.TsunamiHeight ?? i.MaxHeight?.Condition, 20),
+      arrival: clean(i.FirstHeight?.ArrivalTime, 30), condition: clean(i.FirstHeight?.Condition, 40),
+    }))
+    .filter((a) => a.name && a.rank).sort((a, b) => b.rank - a.rank);
 }
 
 export function buildTsunami(active, detail) {
   if (!active) return []; // 出ていないときは空（ワールドの when では「値なし」）
   // rank は機械用の段階（1 津波注意報・2 津波警報・3 大津波警報）。表示名が変わっても壊れないように
-  return { level: active.level, rank: active.rank, text: clean(detail?.Head?.Headline?.Text, 200), at: active.entry.rdt };
+  return {
+    level: active.level, rank: active.rank, text: clean(detail?.Head?.Headline?.Text, 200), at: active.entry.rdt,
+    areas: tsunamiAreas(detail),
+  };
 }
 
 // ---- 気象の警報・注意報（2026年5月からの新しい防災気象情報。warning/data/r8/） ----
@@ -234,21 +258,24 @@ export async function fetchCommon() {
 export async function runCommon(env, { force = false } = {}) {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)").run();
   const stamp = await sourceStamp();
+  const last = Number(await kvGet(env, "common.publishedAt") ?? 0);
+  const beat = Date.now() / 1000 - last >= HEARTBEAT;
   // 気象庁のデータも、このコードの中身の作り方（COMMON_BUILD）も変わっていなければ、何もしない
-  if (!force && stamp === await kvGet(env, "common.stamp") && COMMON_BUILD === await kvGet(env, "common.build"))
+  if (!force && !beat && stamp === await kvGet(env, "common.stamp") && COMMON_BUILD === await kvGet(env, "common.build"))
     return { ok: true, changed: false };
 
   const common = await fetchCommon();
   const { updated, ...body } = common;
   const hash = await sha256(JSON.stringify(body));
-  if (!force && hash === await kvGet(env, "common.hash")) {
-    await env.DB.batch([kvSet(env, "common.stamp", stamp), kvSet(env, "common.build", COMMON_BUILD)]).run();
+  if (!force && !beat && hash === await kvGet(env, "common.hash")) {
+    await env.DB.batch([kvSet(env, "common.stamp", stamp), kvSet(env, "common.build", COMMON_BUILD)]);
     return { ok: true, changed: false };
   }
-  const last = Number(await kvGet(env, "common.publishedAt") ?? 0);
   if (!force && updated - last < MIN_PUBLISH_GAP) return { ok: true, pending: true }; // 印を残さないので、次の回にもう一度確かめる
   await publish(env, { "v1/feed/common.json": JSON.stringify(common) }, "共通の feed を更新");
-  await env.DB.batch([kvSet(env, "common.stamp", stamp), kvSet(env, "common.build", COMMON_BUILD),
+  // 津波の詳しい発表が読めなかったときは印を残さず、次の回にもう一度読む（警報が出たことは先に知らせる）
+  const complete = !common.tsunami.level || common.tsunami.areas.length > 0;
+  await env.DB.batch([kvSet(env, "common.stamp", complete ? stamp : ""), kvSet(env, "common.build", COMMON_BUILD),
     kvSet(env, "common.hash", hash), kvSet(env, "common.publishedAt", updated)]);
   return { ok: true, changed: true, updated, quakes: common.quakes.length, warningAreas: Object.keys(common.warnings).length };
 }

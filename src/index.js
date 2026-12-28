@@ -12,6 +12,7 @@ import { runWeather, runWeatherBatch, publishWeather, BATCHES } from "./weather.
 import { runMap } from "./map.js";
 import { runMetar } from "./metar.js";
 import { handleContact, cleanupReports } from "./contact.js";
+import { handleSubmit, cleanupSubmissions } from "./submit.js";
 import { runRadioPoll, runRadioPublish, handleRadioRegister } from "./radio.js";
 
 // cron は1分おきの1つだけ（wrangler.toml）。その分にやる仕事をここで決め、順番に動かす。
@@ -30,7 +31,7 @@ export function jobsAt(date) {
   if (m % 5 === 4) jobs.push((env) => runRadioPoll(env));                            // ラジオの曲名を読む（5分おき。天気の15〜18分は避ける）
   if (m % 15 === 4) jobs.push((env) => runRadioPublish(env));                        // ラジオの feed を書き出す（15分おき。変わったときだけ）
   if (m === 11) jobs.push((env) => runVideosRefresh(env));                          // 動画の候補を古い順に1250本取り直す（毎時。書き出しはしない）
-  if (h === 4 && m === 30) jobs.push((env) => cleanupReports(env));                 // 不具合の報告の古い行（1年より前）を消す
+  if (h === 4 && m === 30) jobs.push(cleanupReports, cleanupSubmissions);           // 不具合の報告と掲載の申請の古い行（1年より前）を消す
   return jobs;
 }
 
@@ -59,6 +60,8 @@ export default {
     const url = new URL(request.url);
     // 不具合の報告フォーム（POST と、ブラウザの事前確認の OPTIONS）
     if (url.pathname === "/v1/contact") return handleContact(request, env);
+    // アプリの掲載の申請フォーム
+    if (url.pathname === "/v1/submit-app") return handleSubmit(request, env);
     // ラジオの局の登録（「テレビを作り直す」ときにエディタから送る）
     if (url.pathname === "/v1/register/radio") return handleRadioRegister(request, env);
     if (request.method === "POST" && url.pathname === "/run") {

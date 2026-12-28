@@ -31,7 +31,7 @@ VRChat ワールド向けのテレビ「Ulexite TV」の共通サーバー。Clo
 | 毎時4・19・34・49分 | `common`＋ラジオの feed を書き出す（15分おき。変わったときだけ） |
 | 毎時20・50分 | `common`＋GitHub Actions の `map-images` を起こす（`map` の画像＝雨雲のコマ送り・警報の塗り分けを作って `pages` ブランチに置く） |
 | 毎日 4時10分（日本時間 13時10分。GitHub Actions） | `timezones`（時差の表）を作って `pages` ブランチに置く |
-| 毎日 4時30分 | `common`＋不具合の報告の古い行（1年より前）を D1 から消す |
+| 毎日 4時30分 | `common`＋不具合の報告と掲載の申請の古い行（1年より前）を D1 から消す |
 
 無料プランの「外への読み込みは1回50件まで」に収まるように組んである。仕事を足すときは `src/` にファイルを作り、`jobsAt` と `JOBS`（手動で動かす名前）に足す。
 
@@ -56,12 +56,13 @@ GitHub Pages
 
 ## 共通の feed（common）
 
-テレビ本体が1分おきに読む小さなファイル。Worker も1分おきに気象庁の防災情報のページの JSON を確かめ、**中身が変わったときだけ**書き出す。
+テレビ本体が1分おきに読む小さなファイル。Worker も1分おきに気象庁の防災情報のページの JSON を確かめ、**中身が変わったとき**に書き出す。変わらなくても**30分に1回は `updated` を新しくして書き出す**（読む側は、`updated` が1時間より古ければサーバーが止まったと分かる）。
 
 - 確かめ方：毎分、`quake/data/list.json`・`tsunami/data/list.json`・`warning/data/r8/map_time.json` の ETag だけを見る（HEAD）。変わっていれば全部読み直して feed を作り、前回の中身（`updated` を除く）のハッシュと比べる。前回の印は D1 の `kv` 表
 - 書き出しは **7分に1回まで**（GitHub Pages のブランチからの公開は1時間に10回が目安。動画の分を残す）。待たせた変更は次の回に書き出す
 - 地震：地震ごとに最新の発表を新しい順に10件。震度は気象庁の表記（`5弱` など）、地域は震度の大きい順に20件まで。詳しい JSON から津波の文（`tsunamiText`）と地域ごとの震度（英語の地域名 `nameEn` は気象庁の `enName`）
-- 津波：最新の発表に大津波警報・津波警報・津波注意報があるときだけ `{ level, rank, text, at }`、ないときは `[]`（`text` は気象庁の文のままで、英語は付けていない）
+- 津波：予報区ごとの種類（`kind`）が付いた最新の発表に、大津波警報・津波警報・津波注意報があるときだけ `{ level, rank, text, at, areas }`（種類のない観測の発表では消さない。取り消された発表と訓練は見ない）、ないときは `[]`（`text` は気象庁の文のままで、英語は付けていない）
+- 津波の `areas`：警報・注意報の出ている予報区（重い順）`{ name, nameEn, rank, height, arrival, condition }`。値は気象庁の文字のまま。`height` は `"10"`・`"<0.2"`（未満）・`">10"`（超）・`"巨大"` など、`arrival` は第1波の到達予想時刻、`condition` は「ただちに津波来襲と予測」など（ないときは `""`）。警報・注意報の実例ではまだ確かめていない（欄の名前は気象庁の津波のページのコードと、津波予報の実例で確かめた）
 - 警報・注意報：2026年5月からの新しい防災気象情報（`warning/data/r8/map.json`）。区域（一次細分区域）ごと・種類ごとに最新の状態を見て、解除されていないものを府県予報区のコードにまとめる。名前は気象庁の表記（`レベル4大雨危険警報` など）で、**英語の名前 `nameEn`** も付ける（こちらで訳したもの。特別警報＝`Emergency Warning`・危険警報＝`Danger Warning`）。指定河川洪水予報（氾濫）は入れていない
 - **府県の一部の区域だけに出ているときは、各項目に区域の名前 `regions`**（一次細分区域の名前の並び。気象庁の表記のまま）を添える。府県の区域すべてに出ているときは付けない（付いていなければ府県全体）。ワールドでは「強風注意報（伊豆諸島北部・伊豆諸島南部）」のように添えて出す
 - 気象庁の発表をそのままの形で伝えるだけで、独自の判定・予測・要約はしない（気象業務法）
@@ -166,6 +167,14 @@ METAR アプリが10分おきに読む。**日本の空港 38 件**の METAR（�
 - プライバシーポリシー（`docs/privacy.html`）に「不具合の報告フォーム」の節がある
 - 中身を見るとき：`npx wrangler d1 execute ulexite-catalog --remote --command "select * from contact_reports order by id desc limit 20"`。レートの残りは `npx wrangler kv key list --namespace-id <id> --remote`（wrangler 4 の `kv` は `--remote` を付けないと手元の値を見る）
 
+## アプリの掲載の申請フォーム（submit-app）
+
+公式サイトの `apps/submit/` から送られる申請を、**`POST /v1/submit-app`** で受けて D1 の `app_submissions` に置く（`src/submit.js`）。CORS・honeypot・レート（キーは `submit:`）・返事の形は不具合の報告と同じ。
+
+- **連絡先を受け取る**ので、表を分けてある。公開しない。1年で削除（Cron）
+- zip は URL だけを保存し、Worker からは取りに行かない。長すぎる値や `https://` でない URL は、切らずに `400` で断る
+- 中身を見るとき：`npx wrangler d1 execute ulexite-catalog --remote --command "select * from app_submissions order by id desc limit 20"`
+
 ## ラジオ（radio）
 
 インターネットラジオの「再生中の曲名」を `feed/radio.json` で配る。局は制作者が「テレビを作り直す」ときに焼き込み、**エディタ（本体 D）が `POST /v1/register/radio` で登録する**（Udon は POST できないため）。
@@ -202,19 +211,19 @@ node tools/build-dict.mjs   # 元の辞書は tools/.dict-cache/ に取ってお
 ```jsonc
 // videos/catalog.json
 { "version": 1, "updated": 1760500000, "genres": [
-  { "key": "popular_jp", "videos": [ { "id": "11文字のID", "title": "…", "channel": "…", "live": false, "dur": 245 } ] }
+  { "key": "popular_jp", "videos": [ { "id": "11文字のID", "title": "…", "channel": "…", "live": false, "dur": 245, "embed": true } ] }
 ] }   // dur は長さ（秒）。ライブと不明は 0
 // videos/search.txt（JSON ではなくテキスト。<TAB> はタブ。1行目は見出しと updated）
 // #ulexite-videos 1 1760500000
-// 11文字のID<TAB>タイトル<TAB>チャンネル<TAB>長さ（秒）<TAB>ライブなら1
+// 11文字のID<TAB>タイトル<TAB>チャンネル<TAB>長さ（秒）<TAB>ライブなら1<TAB>外のサイトに埋め込めるなら1
 // videos/pool.json
 { "version": 1, "updated": 1760500000, "ids": [ "11文字のID" ] }
 // feed/common.json
-{ "version": 1, "updated": 1760500000, "latest": { "tv": "0.2.0" },
+{ "version": 1, "updated": 1760500000, "latest": { "tv": "0.4.0" },
   "quakes": [ { "at": "2026-10-19T15:54:00+09:00", "place": "山口県北部", "placeEn": "Northern Yamaguchi Prefecture",
                 "mag": 3.1, "max": "1", "lat": 34.4, "lon": 131.5, "depth": 20,
                 "tsunamiText": "この地震による津波の心配はありません。", "areas": [ { "int": "1", "name": "山口県北部", "nameEn": "Northern Yamaguchi Prefecture" } ] } ],
-  "tsunami": [],   // 出ているときは { "level": "津波注意報", "rank": 1, "text": "…", "at": "…" }（rank は 1 注意報・2 警報・3 大津波警報）
+  "tsunami": [],   // 出ているときは { "level": "津波注意報", "rank": 1, "text": "…", "at": "…", "areas": [ { "name": "岩手県", "nameEn": "IWATE PREF.", "rank": 1, "height": "1", "arrival": "2026-…+09:00", "condition": "" } ] }（rank は 1 注意報・2 警報・3 大津波警報）
   "warnings": { "130000": [ { "name": "雷注意報", "nameEn": "Thunderstorm Advisory", "level": "advisory" },
                             { "name": "強風注意報", "nameEn": "Strong Wind Advisory", "level": "advisory", "regions": ["伊豆諸島北部", "伊豆諸島南部"] } ] },  // level：special（5）・danger（4）・warning（3）・advisory（2）。ないときは []。regions は府県の一部の区域だけのとき（府県全体なら無し）
   "warningsAt": "2026-10-19T21:40:00+09:00", "notices": [] }

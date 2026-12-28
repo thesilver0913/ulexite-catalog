@@ -37,11 +37,34 @@ const t = activeTsunami([
 assert.equal(t.level, "津波注意報");
 assert.equal(t.rank, 1);
 assert.deepEqual(buildTsunami(t, { Head: { Headline: { Text: "津波注意報を発表しました。" } } }),
-  { level: "津波注意報", rank: 1, text: "津波注意報を発表しました。", at: "2026-10-19T10:00:00+09:00" });
+  { level: "津波注意報", rank: 1, text: "津波注意報を発表しました。", at: "2026-10-19T10:00:00+09:00", areas: [] });
 assert.equal(buildTsunami({ entry: { rdt: "x" }, level: "大津波警報", rank: 3 }).rank, 3, "段階は機械用の番号でも持つ");
 assert.equal(activeTsunami([{ ift: "発表", rdt: "2026-10-19T10:00:00+09:00", kind: [{ kind: "津波注意報解除" }] }], now), null);
 assert.equal(activeTsunami([{ ift: "発表", rdt: "2026-10-10T10:00:00+09:00", kind: [{ kind: "津波警報" }] }], now), null, "古い発表は見ない");
 assert.deepEqual(buildTsunami(null), []);
+{
+  // 観測の発表（kind なし）が最新でも、出ている警報を消さない。取り消し・訂正・訓練
+  const warn = { ift: "発表", eid: "1", ttl: "大津波警報・津波警報・津波注意報・津波予報", rdt: "2026-10-19T20:00:00+09:00", kind: [{ code: "100", kind: "津波警報" }] };
+  const later = (o) => ({ ...warn, rdt: "2026-10-19T20:30:00+09:00", ...o });
+  const at = Date.parse("2026-10-19T21:00:00+09:00");
+  assert.equal(activeTsunami([later({ ttl: "津波観測に関する情報", kind: undefined }), warn], at).rank, 2);
+  assert.equal(activeTsunami([later({ ttl: "津波観測に関する情報", kind: [] }), warn], at).rank, 2);
+  assert.equal(activeTsunami([later({ kind: [{ kind: "津波注意報解除" }] }), warn], at), null, "解除");
+  assert.equal(activeTsunami([later({ ift: "取消", kind: [] }), warn], at), null, "取り消し");
+  assert.equal(activeTsunami([later({ ift: "訂正", kind: [{ kind: "大津波警報" }] }), warn], at).rank, 3, "訂正");
+  assert.equal(activeTsunami([later({ ift: "発表_K", kind: [{ kind: "大津波警報" }] })], at), null, "訓練は見ない");
+
+  const item = (name, kind, first, height) => ({ Area: { Name: name, enName: name + "-en" }, Category: { Kind: { Name: kind } }, FirstHeight: first, MaxHeight: height });
+  const { areas } = buildTsunami(activeTsunami([warn], at), { Body: { Tsunami: { Forecast: { Item: [
+    item("A", "津波予報（若干の海面変動）", undefined, { TsunamiHeight: "<0.2" }),
+    item("B", "津波注意報", { ArrivalTime: "2026-10-19T21:30:00+09:00" }, { TsunamiHeight: "1" }),
+    item("C", "大津波警報", { Condition: "ただちに津波来襲と予測" }, { Condition: "巨大" }),
+  ] } } } });
+  assert.deepEqual(areas, [
+    { name: "C", nameEn: "C-en", rank: 3, height: "巨大", arrival: "", condition: "ただちに津波来襲と予測" },
+    { name: "B", nameEn: "B-en", rank: 1, height: "1", arrival: "2026-10-19T21:30:00+09:00", condition: "" },
+  ], "重い順。警報・注意報の出ていない予報区は入れない");
+}
 
 // 警報・注意報：区域ごと・種類ごとに最新の状態、府県予報区にまとめて重い順。
 // 府県の一部の区域だけのときは、その区域の名前を regions に添える（府県全体のときは付けない）

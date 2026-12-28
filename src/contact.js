@@ -65,10 +65,10 @@ async function sha256(s) {
 }
 
 /** 同じ IP からの送信が多いか。数えたら1件ぶん足す（KV に24時間だけ。IP そのものは保存しない）。 */
-export async function tooMany(env, ip) {
+export async function tooMany(env, ip, prefix = "contact:") {
   if (!env?.CONTACT_KV || !ip) return false; // KV がないときはレートを見ない（保存だけ続ける）
   const salt = env.CONTACT_SALT || env.GITHUB_TOKEN || "ulexite";
-  const key = "contact:" + (await sha256(`${salt}|${ip}`)).slice(0, 32);
+  const key = prefix + (await sha256(`${salt}|${ip}`)).slice(0, 32);
   const n = Number(await env.CONTACT_KV.get(key) ?? 0);
   if (n >= RATE_LIMIT) return true;
   await env.CONTACT_KV.put(key, String(n + 1), { expirationTtl: RATE_WINDOW });

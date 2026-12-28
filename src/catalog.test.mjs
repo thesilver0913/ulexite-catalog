@@ -31,6 +31,7 @@ const text = "日本語".repeat(20000);
 assert.equal(Buffer.from(toBase64(text), "base64").toString("utf8"), text);
 assert.deepEqual(buildPool(catalog, 10, ["ccccccccccc", "aaaaaaaaaaa", "bad"]).ids, ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"], "おすすめが先、検索の候補はあと");
 assert.equal(catalog.genres[0].videos[0].dur, 0);
+assert.equal(catalog.genres[0].videos[0].embed, true, "分からないときは埋め込めるとみなす");
 
 assert.equal(parseDuration("PT1H2M3S"), 3723);
 assert.equal(parseDuration("PT45S"), 45);
@@ -39,9 +40,9 @@ assert.equal(parseDuration("P0D"), 0);
 assert.equal(parseDuration(undefined), 0);
 
 const search = buildSearch([
-  { id: "aaaaaaaaaaa", title: "雨の音\t3時間", channel: "ch", dur: 10800, live: 0 },
+  { id: "aaaaaaaaaaa", title: "雨の音\t3時間", channel: "ch", dur: 10800, live: 0, embed: 0 },
   { id: "bad", title: "x", channel: "x", dur: 1, live: 0 },
   { id: "bbbbbbbbbbb", title: "配信", channel: "c", dur: 0, live: 1 },
 ], 123);
-assert.equal(search, "#ulexite-videos 1 123\naaaaaaaaaaa\t雨の音 3時間\tch\t10800\t0\nbbbbbbbbbbb\t配信\tc\t0\t1\n", "タブは空白に・不正なIDは外す");
+assert.equal(search, "#ulexite-videos 1 123\naaaaaaaaaaa\t雨の音 3時間\tch\t10800\t0\t0\nbbbbbbbbbbb\t配信\tc\t0\t1\t1\n", "タブは空白に・不正なIDは外す");
 console.log("ok");

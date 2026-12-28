@@ -58,13 +58,13 @@ export async function runVideos(env) {
   const genres = [];
   for (const genre of GENRES) {
     const { results } = await env.DB.prepare(
-      "SELECT r.id, v.title, v.channel, v.live, v.dur FROM ranks r JOIN videos v ON v.id = r.id " +
+      "SELECT r.id, v.title, v.channel, v.live, v.dur, v.embed FROM ranks r JOIN videos v ON v.id = r.id " +
       "WHERE r.genre = ?1 ORDER BY r.seen DESC, r.rank ASC LIMIT ?2").bind(genre.key, PER_GENRE).all();
     genres.push({ key: genre.key, rows: results });
   }
   // 検索用：取り直してある候補の全部。最近まで一覧に出ていた順、同じなら順位の高い順
   const { results: all } = await env.DB.prepare(
-    "SELECT v.id, v.title, v.channel, v.live, v.dur FROM videos v JOIN " +
+    "SELECT v.id, v.title, v.channel, v.live, v.dur, v.embed FROM videos v JOIN " +
     "(SELECT id, MAX(seen) seen, MIN(rank) best FROM ranks GROUP BY id) r ON r.id = v.id " +
     "ORDER BY r.seen DESC, r.best ASC").all();
   const catalog = buildCatalog(genres, now);
@@ -92,8 +92,8 @@ export async function runVideosRefresh(env) {
 async function refresh(env, ids, now) {
   const removed = [];
   const upsert = env.DB.prepare(
-    "INSERT INTO videos (id, title, channel, live, dur, refreshed) VALUES (?1, ?2, ?3, ?4, ?5, ?6) " +
-    "ON CONFLICT (id) DO UPDATE SET title = excluded.title, channel = excluded.channel, live = excluded.live, dur = excluded.dur, refreshed = excluded.refreshed");
+    "INSERT INTO videos (id, title, channel, live, dur, embed, refreshed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
+    "ON CONFLICT (id) DO UPDATE SET title = excluded.title, channel = excluded.channel, live = excluded.live, dur = excluded.dur, embed = excluded.embed, refreshed = excluded.refreshed");
   for (let i = 0; i < ids.length; i += 50) {
     const chunk = ids.slice(i, i + 50);
     const data = await api(env, "videos", { part: "snippet,status,contentDetails", id: chunk.join(","), maxResults: "50" });
@@ -104,7 +104,7 @@ async function refresh(env, ids, now) {
       const live = v?.snippet.liveBroadcastContent;
       if (!v || v.status.privacyStatus !== "public" || live === "upcoming") { removed.push(id); continue; }
       const isLive = live === "live";
-      writes.push(upsert.bind(id, v.snippet.title, v.snippet.channelTitle, isLive ? 1 : 0, isLive ? 0 : parseDuration(v.contentDetails?.duration), now));
+      writes.push(upsert.bind(id, v.snippet.title, v.snippet.channelTitle, isLive ? 1 : 0, isLive ? 0 : parseDuration(v.contentDetails?.duration), v.status.embeddable === false ? 0 : 1, now));
     }
     if (writes.length) await env.DB.batch(writes);
   }

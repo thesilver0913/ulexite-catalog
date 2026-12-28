@@ -52,6 +52,15 @@ assert.deepEqual(days[0], { date: "2026-10-20", wx: "200", wxCode: "200", max: n
 assert.deepEqual(days[1], { date: "2026-10-21", wx: "200", wxCode: "201", max: 29, min: 20, pop: 30 }, "週間にない値は短期から");
 assert.deepEqual(days[2], { date: "2026-10-22", wx: "300", wxCode: "302", max: 24, min: 17, pop: 60 });
 
+// 朝の発表：今日の0時と9時のどちらにも最高が入っている → 今日の最低は出さない
+const morning = buildDays([{ reportDatetime: "2026-10-20T05:00:00+09:00", timeSeries: [
+  { timeDefines: ["2026-10-20T05:00:00+09:00", "2026-10-21T00:00:00+09:00"], areas: [{ weatherCodes: ["100", "100"] }] },
+  { timeDefines: [], areas: [{ pops: [] }] },
+  { timeDefines: ["2026-10-20T09:00:00+09:00", "2026-10-20T00:00:00+09:00", "2026-10-21T00:00:00+09:00", "2026-10-21T09:00:00+09:00"],
+    areas: [{ area: { code: "44132" }, temps: ["22", "22", "14", "23"] }] },
+] }], Date.parse("2026-10-20T06:00:00+09:00"), null, "44132");
+assert.deepEqual(morning.map((d) => [d.min, d.max]), [[null, 22], [14, 23]], "今日の最低は null、明日は出す");
+
 const area = buildArea(forecast, { code: "44132", name: "東京", nameEn: "Tokyo", lat: 35.6917, lon: 139.75 },
   { "44132": { temp: [21.7, 0] } }, "2026-10-20T21:40:00+09:00", now, phases);
 assert.equal(area.version, 1);

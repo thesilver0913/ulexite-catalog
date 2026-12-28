@@ -215,11 +215,11 @@ TSUNAMI_KIND = [("大津波警報", 4), ("津波警報", 3), ("津波注意報",
 
 
 def tsunami_areas(now=None):
-    """いま出ている津波の予報区（コード → 段階）。48時間以内の最新の発表の、区域ごとの種類を見る。"""
+    """いま出ている津波の予報区（コード → 段階）。48時間以内で、種類（kind）の付いた最新の発表を見る（観測の発表では消さない）。"""
     now = now or time.time()
     events = get_json(f"{JMA}/tsunami/data/list.json")
     recent = [e for e in events
-              if e.get("ift") == "発表" and now - datetime.datetime.fromisoformat(e["rdt"]).timestamp() < 48 * 3600]
+              if e.get("ift") == "発表" and e.get("kind") and now - datetime.datetime.fromisoformat(e["rdt"]).timestamp() < 48 * 3600]
     if not recent:
         return {}
     e = max(recent, key=lambda x: x.get("rdt") or "")
@@ -298,6 +298,9 @@ def main():
     frames = times[-FRAMES:]
     print("rain frames:", len(frames), frames[0], "→", frames[-1])
     sprite = rain_sprite(frames)
+    if sprite.getchannel("A").getbbox() is None:
+        # 全国で雨雲がないだけのこともあるが、読むタイルを間違えて透明になっていたことがある（2026-12）
+        print("::warning::雨雲の画像が12コマとも透明です。雨雲がないのか、タイルが読めていないのか確かめてください")
     sprite.save(os.path.join(args.out, "rain-frames.png"))
     with open(os.path.join(args.out, "rain.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"version": 1, "at": jst(frames[0][1]), "to": jst(frames[-1][1]), "frames": len(frames), "step": 5},
