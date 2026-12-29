@@ -11,6 +11,7 @@ VRChat ワールド向けのテレビ「Ulexite TV」の共通サーバー。Clo
 | `map` 天気の地図の面（雨雲・警報・津波の透明画像。GitHub Actions が作る） | `/v1/feed/img/` | 稼働 |
 | `timezones` 時差と夏時間の表・主要都市（IANA のタイムゾーンデータから計算） | `/v1/timezones.json` | 稼働 |
 | `metar` 航空気象（METAR・TAF の読み解き。NOAA Aviation Weather Center） | `/v1/feed/metar.json`・`/v1/feed/metar-taf.json` | 稼働 |
+| `rates` 両替用の為替レート（Frankfurter API v2） | `/v1/feed/rates.json` | 稼働 |
 | かな漢字変換の辞書（Mozc の辞書から。手元で作って main に置く） | `/v1/dict/` | 稼働 |
 | アプリ・ワールドのカタログ | `/v1/apps/` など | 予定 |
 
@@ -28,6 +29,7 @@ VRChat ワールド向けのテレビ「Ulexite TV」の共通サーバー。Clo
 | 毎時7・17・27・37・47・57分 | `common`＋`metar`（航空気象。10分おき。変わったときだけ書き出す） |
 | 毎時4・9・14・19・24分… | `common`＋ラジオの曲名を読む（5分おき。天気の15〜18分は避ける） |
 | 毎時11分 | `common`＋動画の候補を古い順に1250本取り直す（書き出しはしない） |
+| 0・6・12・18時の32分（UTC） | `common`＋`rates`（両替用の為替レート。変わったときだけ書き出す） |
 | 毎時4・19・34・49分 | `common`＋ラジオの feed を書き出す（15分おき。変わったときだけ） |
 | 毎時20・50分 | `common`＋GitHub Actions の `map-images` を起こす（`map` の画像＝雨雲のコマ送り・警報の塗り分けを作って `pages` ブランチに置く） |
 | 毎日 4時10分（日本時間 13時10分。GitHub Actions） | `timezones`（時差の表）を作って `pages` ブランチに置く |
@@ -272,6 +274,9 @@ node tools/build-dict.mjs   # 元の辞書は tools/.dict-cache/ に取ってお
     { "type": "BASE", "from": 1798070400, "to": 1798178400, "wind": { "dir": 340, "kt": 6, "nameJa": "北北西", "nameEn": "NNW" }, "vis": { "m": 10000 },
       "clouds": [ { "cover": "FEW", "base": 2000 }, { "cover": "SCT", "base": 5000 } ], "fltCat": "VFR" },
     { "type": "TEMPO", "from": 1798167600, "to": 1798178400, "vis": { "m": 4000 }, "wxAll": [ { "code": "RA", "textJa": "雨", "textEn": "Rain" } ], "clouds": [ { "cover": "BKN", "base": 800 } ], "fltCat": "IFR" } ] } ] }
+// feed/rates.json（両替用の為替レート。Frankfurter API v2）
+{ "version": 1, "updated": 1766999999, "date": "2026-12-29", "base": "JPY", "source": "Frankfurter",
+  "rates": { "EUR": 0.006, "JPY": 1, "USD": 0.0065 } }
 // dict/index.json
 { "version": 1, "dictVersion": "2026.12.16", "words": 100000, "readings": 79952,
   "format": "tsv", "ext": "txt", "files": [ "3041", "3042", …, "3096" ], "maxCandidates": 8,

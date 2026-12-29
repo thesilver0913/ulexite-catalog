@@ -11,6 +11,7 @@ import { runCommon } from "./common.js";
 import { runWeather, runWeatherBatch, publishWeather, BATCHES } from "./weather.js";
 import { runMap } from "./map.js";
 import { runMetar } from "./metar.js";
+import { runRates } from "./rates.js";
 import { handleContact, cleanupReports } from "./contact.js";
 import { handleSubmit, cleanupSubmissions } from "./submit.js";
 import { runRadioPoll, runRadioPublish, handleRadioRegister } from "./radio.js";
@@ -31,6 +32,7 @@ export function jobsAt(date) {
   if (m % 5 === 4) jobs.push((env) => runRadioPoll(env));                            // ラジオの曲名を読む（5分おき。天気の15〜18分は避ける）
   if (m % 15 === 4) jobs.push((env) => runRadioPublish(env));                        // ラジオの feed を書き出す（15分おき。変わったときだけ）
   if (m === 11) jobs.push((env) => runVideosRefresh(env));                          // 動画の候補を古い順に1250本取り直す（毎時。書き出しはしない）
+  if (m === 32 && h % 6 === 0) jobs.push((env) => runRates(env));                   // 両替用の為替レート（1日4回。変わったときだけ書き出す）
   if (h === 4 && m === 30) jobs.push(cleanupReports, cleanupSubmissions);           // 不具合の報告と掲載の申請の古い行（1年より前）を消す
   return jobs;
 }
@@ -39,6 +41,7 @@ const runMapImages = (env) => dispatchWorkflow(env, "map-images"); // .github/wo
 
 const JOBS = {
   videos: runVideos, videosrefresh: runVideosRefresh, common: runCommon, weather: runWeather, map: runMap, mapimages: runMapImages, metar: runMetar,
+  rates: runRates,
   radio: runRadioPoll, radiopublish: runRadioPublish,
 };
 
